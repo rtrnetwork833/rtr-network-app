@@ -730,13 +730,13 @@ export default function Home() {
         const { data: serverBalance, error: rpcError } = await supabase
           .rpc('get_accurate_user_balance', { target_user_id: userId });
 
-        const { data: profileData } = await avatarRequest;
         if (cancelled) return;
 
         if (rpcError) {
-          console.error("RPC balance calculation failed:", rpcError);
+          console.error("RPC Error:", rpcError);
           // Never write a fake zero - leave balance null so the UI shows a
           // placeholder and the ticker resync keeps retrying the RPC.
+          const { data: profileData } = await avatarRequest;
           if (!cancelled) {
             setAvatar(profileData?.avatar_url?.trim() || null);
             setError("Unable to load your mining balance. Retrying automatically.");
@@ -747,7 +747,11 @@ export default function Home() {
         // Set serverBalance value directly into application state the moment it resolves
         setBalance(Number(serverBalance) || 0);
         setBalanceLoadedAt(Date.now()); // Record loading timestamp in milliseconds
-        setAvatar(profileData?.avatar_url?.trim() || null);
+
+        const { data: profileData } = await avatarRequest;
+        if (!cancelled) {
+          setAvatar(profileData?.avatar_url?.trim() || null);
+        }
 
       } catch (loaderError) {
         console.error("Failed to load saved mining balance:", loaderError);
