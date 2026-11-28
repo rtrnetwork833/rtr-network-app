@@ -13,6 +13,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // Never cache Supabase API responses - they are per-user authenticated data.
+  if (new URL(event.request.url).hostname.endsWith("supabase.co")) return;
   if (event.request.mode === "navigate") {
     event.respondWith(fetch(event.request, { cache: "no-store" }).catch(() => caches.match("/")));
     return;

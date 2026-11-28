@@ -465,6 +465,7 @@ export default function Home() {
   const [activations, setActivations] = useState<Activation[]>([]);
   const [isFreeActivationPending, setIsFreeActivationPending] = useState(false);
   const freeActivationPendingRef = useRef(false);
+  const sessionUserIdRef = useRef<string | null | undefined>(undefined);
   const [balance, setBalance] = useState<number | null>(null);
   const [balanceLoadedAt, setBalanceLoadedAt] = useState<number | null>(null);
   const [marketCacheReady, setMarketCacheReady] = useState(false);
@@ -556,7 +557,6 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    let authEventReceived = false;
     let walletRequestId = 0;
     const loadWalletAddress = async (sessionUser: User | null) => {
       const requestId = ++walletRequestId;
@@ -564,7 +564,6 @@ export default function Home() {
       setWalletProfileLoading(Boolean(sessionUser));
       if (!sessionUser) return;
 
-      await Promise.resolve();
       try {
         const { data, error: walletError } = await supabase
           .from("profiles")
@@ -590,33 +589,45 @@ export default function Home() {
       }
     };
 
-    void supabase.auth.getSession().then(({ data, error: sessionError }) => {
-      if (sessionError) throw sessionError;
-      if (cancelled || authEventReceived) return;
-      const sessionUser = data.session?.user ?? null;
+    // Apply a session exactly once per user id. getSession() and
+    // onAuthStateChange(INITIAL_SESSION) both deliver the same session with
+    // different object identities - without this guard each delivery retriggers
+    // the profile effect and cancels the in-flight balance RPC.
+    const applySession = (sessionUser: User | null) => {
+      const nextUserId = sessionUser?.id ?? null;
+      if (sessionUserIdRef.current === nextUserId) return;
+      sessionUserIdRef.current = nextUserId;
       void loadWalletAddress(sessionUser);
       setUser(sessionUser);
       setProfileName(displayNameFromUser(sessionUser));
+      setBalance(null);
+      setBalanceLoadedAt(null);
       setProfileLoading(Boolean(sessionUser));
       setAuthLoading(false);
+      if (!sessionUser) setActivations([]);
+    };
+
+    void supabase.auth.getSession().then(({ data, error: sessionError }) => {
+      if (sessionError) throw sessionError;
+      if (cancelled) return;
+      applySession(data.session?.user ?? null);
     }).catch((sessionError: unknown) => {
-      if (cancelled || authEventReceived) return;
+      if (cancelled) return;
       console.error("Failed to restore Supabase session:", sessionError);
       setAuthLoading(false);
       setError("Unable to restore your session. Please refresh and try again.");
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      authEventReceived = true;
-      const sessionUser = session?.user ?? null;
-      void loadWalletAddress(sessionUser);
-      setUser(sessionUser);
-      setProfileName(displayNameFromUser(sessionUser));
-      setProfileLoading(Boolean(sessionUser));
-      setAuthLoading(false);
-      if (!sessionUser) setActivations([]);
+      if (cancelled) return;
+      applySession(session?.user ?? null);
     });
+    // Failsafe: never hold the splash screen hostage if session restore stalls.
+    const authTimer = window.setTimeout(() => {
+      if (!cancelled) setAuthLoading(false);
+    }, 10000);
     return () => {
       cancelled = true;
+      window.clearTimeout(authTimer);
       subscription.unsubscribe();
     };
   }, []);
@@ -673,13 +684,17 @@ export default function Home() {
   });
 
   // Frontend ticker: accrues visually each second via functional state updates
-  // and re-anchors to the server RPC balance engine every 60 ticks.
+  // and re-anchors to the server RPC balance engine every 60 ticks. While the
+  // server balance is still null the counter stays frozen - it never accrues
+  // from zero - but the resync keeps retrying until the true value arrives.
   useEffect(() => {
     if (!user || profileLoading) return;
     const userId = user.id;
     let ticks = 0;
     const intervalId = window.setInterval(() => {
-      setBalance((prev) => (prev ?? 0) + globalSpeedPerSecond);
+      if (balanceRef.current !== null) {
+        setBalance((prev) => (prev ?? 0) + globalSpeedPerSecond);
+      }
       ticks += 1;
       if (ticks % 60 !== 0) return;
       void calculateTotalEarnings(
@@ -689,6 +704,7 @@ export default function Home() {
         Date.now(),
         userId,
       ).then((syncedBalance) => {
+        if (balanceRef.current === null && syncedBalance === 0) return;
         setBalance(syncedBalance);
         setBalanceLoadedAt(Date.now());
       });
@@ -702,34 +718,33 @@ export default function Home() {
     let cancelled = false;
     async function loadProfile() {
       try {
-        // 1. Fetch avatar from profiles table
-        const { data: profileData, error: fetchError } = await supabase
+        // Fire the avatar lookup and the server balance RPC in parallel so the
+        // balance never waits on the profile query.
+        const avatarRequest = supabase
           .from("profiles")
           .select("avatar_url")
           .eq("id", userId)
-          .single();
+          .maybeSingle();
 
-        if (fetchError) throw fetchError;
-        if (cancelled) return;
-
-        // 2. Call server-side RPC balance calculation engine
+        // Call server-side RPC balance calculation engine immediately on mount
         const { data: serverBalance, error: rpcError } = await supabase
           .rpc('get_accurate_user_balance', { target_user_id: userId });
 
+        const { data: profileData } = await avatarRequest;
+        if (cancelled) return;
+
         if (rpcError) {
           console.error("RPC balance calculation failed:", rpcError);
-          // Fallback to 0 if RPC fails
+          // Never write a fake zero - leave balance null so the UI shows a
+          // placeholder and the ticker resync keeps retrying the RPC.
           if (!cancelled) {
-            setBalance(0);
-            setBalanceLoadedAt(Date.now());
             setAvatar(profileData?.avatar_url?.trim() || null);
+            setError("Unable to load your mining balance. Retrying automatically.");
           }
           return;
         }
 
-        if (cancelled) return;
-
-        // 3. Set serverBalance value directly into application state
+        // Set serverBalance value directly into application state the moment it resolves
         setBalance(Number(serverBalance) || 0);
         setBalanceLoadedAt(Date.now()); // Record loading timestamp in milliseconds
         setAvatar(profileData?.avatar_url?.trim() || null);
@@ -737,8 +752,7 @@ export default function Home() {
       } catch (loaderError) {
         console.error("Failed to load saved mining balance:", loaderError);
         if (!cancelled) {
-          setBalance(0);
-          setBalanceLoadedAt(Date.now()); // Numeric timestamp for TypeScript
+          setError("Unable to load your mining balance. Retrying automatically.");
         }
       } finally {
         if (!cancelled) setProfileLoading(false);
@@ -829,6 +843,7 @@ export default function Home() {
   async function signOut() {
     setPinState("");
     window.dispatchEvent(new Event("rtr-auth-reset"));
+    sessionUserIdRef.current = null;
     setUser(null);
     setProfileName(null);
     setAvatar(null);
@@ -941,17 +956,22 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
     : FREE_CYCLE_SECONDS;
   const progress = Math.min(100, (remaining / cycleSeconds) * 100);
   
-  // Display the ticking balance - frontend UI ticker only
+  // Display the ticking balance - frontend UI ticker only. A null balance means
+  // the server RPC has not resolved yet, so show a placeholder - never 0.0000.
   const displayBalance = balanceLoading
     ? "Loading..."
     : isBalanceHidden
       ? "••••••"
-      : (balance ?? 0).toFixed(4);
+      : balance === null
+        ? "—"
+        : balance.toFixed(4);
   const displayFiatBalance = balanceLoading
     ? "Loading..."
     : isBalanceHidden
       ? "••••••"
-      : `$${((balance ?? 0) * 0.075).toFixed(2)}`;
+      : balance === null
+        ? "—"
+        : `$${(balance * 0.075).toFixed(2)}`;
 
   return <div className="dashboard-view">
     <div className="balance-card"><div><div className="balance-label"><span className="eyebrow">TOTAL ACCRUED</span><button className="balance-toggle" type="button" onClick={onToggleBalance} aria-label={isBalanceHidden ? "Show balance" : "Hide balance"}>{isBalanceHidden ? <EyeOff size={16} /> : <Eye size={16} />}</button></div><strong>{displayBalance} <small>RTR</small></strong><span className="balance-fiat">{displayFiatBalance}</span></div><div className="balance-icon"><Zap size={21} /></div></div>
