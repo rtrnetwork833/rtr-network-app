@@ -749,22 +749,6 @@ export default function Home() {
         setBalanceLoadedAt(Date.now()); // Record loading timestamp in milliseconds
         setAvatar(profileData?.avatar_url?.trim() || null);
 
-        // Background persistence: mirror the authoritative server total back to
-        // public.profiles so the table stays aligned with the dashboard on the
-        // next refresh. Fires silently - never blocks or delays the ticker.
-        void (async () => {
-          const { error: persistError } = await supabase
-            .from("profiles")
-            .update({
-              total_accrued_balance: Number(serverBalance) || 0,
-              last_balance_update: new Date().toISOString(),
-            })
-            .eq("id", userId);
-          if (persistError) {
-            console.error("Failed to persist balance snapshot to profiles:", persistError);
-          }
-        })();
-
       } catch (loaderError) {
         console.error("Failed to load saved mining balance:", loaderError);
         if (!cancelled) {
