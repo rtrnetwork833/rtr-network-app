@@ -469,7 +469,7 @@ export default function Home() {
   const [depositStorageReady, setDepositStorageReady] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [activations, setActivations] = useState<Activation[]>([]);
-  const [referralCommissions, setReferralCommissions] = useState(0);
+  const [, setReferralCommissions] = useState(0);
   const [isFreeActivationPending, setIsFreeActivationPending] = useState(false);
   const freeActivationPendingRef = useRef(false);
   const sessionUserIdRef = useRef<string | null | undefined>(undefined);
@@ -914,7 +914,7 @@ export default function Home() {
 
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} referralCommissions={referralCommissions} onReferralCommissions={setReferralCommissions} />}
+        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <PlaceholderView icon={<Activity />} title="Trading desk" text="Execution routing is secured through the RTR relay." />}
@@ -942,7 +942,7 @@ export default function Home() {
   );
 }
 
-function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, referralCommissions, onReferralCommissions }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; referralCommissions: number; onReferralCommissions: (total: number) => void }) {
+function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void }) {
   const [now, setNow] = useState(() => Date.now());
 
   // Frontend UI ticker only - visual animation, no database saves
@@ -1008,7 +1008,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
       ) : <p className="active-nodes-empty">No active mining nodes.</p>}
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
-    <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div><div><span>Referral Earnings</span><strong>{referralCommissions.toFixed(2)} RTR</strong></div></div>
+    <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
   </div>;
 }
 
