@@ -240,4 +240,38 @@ ON public.transactions FOR INSERT WITH CHECK (auth.uid() = user_id);
 CREATE INDEX IF NOT EXISTS transactions_user_id_idx
 ON public.transactions (user_id);
 
+-- 5. Referral program: inviter lookup code, referrer link, and commission ledger
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS referral_code TEXT;
+
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS referred_by UUID REFERENCES auth.users(id) ON DELETE SET NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_referral_code_key
+ON public.profiles (referral_code)
+WHERE referral_code IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS profiles_referred_by_idx
+ON public.profiles (referred_by)
+WHERE referred_by IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.referral_rewards (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    referrer_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    referred_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    amount NUMERIC NOT NULL DEFAULT 0,
+    source TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+ALTER TABLE public.referral_rewards ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can read their own referral rewards" ON public.referral_rewards;
+CREATE POLICY "Users can read their own referral rewards"
+ON public.referral_rewards FOR SELECT USING (auth.uid() = referrer_id);
+
+DROP POLICY IF EXISTS "Users can read profiles referenced by referral" ON public.profiles;
+CREATE POLICY "Users can read profiles referenced by referral"
+ON public.profiles FOR SELECT USING (auth.uid() = referred_by);
+
 NOTIFY pgrst, 'reload schema';

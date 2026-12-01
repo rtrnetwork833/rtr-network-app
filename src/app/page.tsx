@@ -445,6 +445,12 @@ function displayNameFromUser(user: User | null) {
   return typeof displayName === "string" && displayName.trim() ? displayName.trim() : null;
 }
 
+function generateReferralCode() {
+  const bytes = new Uint8Array(5);
+  crypto.getRandomValues(bytes);
+  return `RTR-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
 export default function Home() {
   const pathname = usePathname();
   const router = useRouter();
@@ -906,7 +912,7 @@ export default function Home() {
 
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} />}
+        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <PlaceholderView icon={<Activity />} title="Trading desk" text="Execution routing is secured through the RTR relay." />}
@@ -934,7 +940,7 @@ export default function Home() {
   );
 }
 
-function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[] }) {
+function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string }) {
   const [now, setNow] = useState(() => Date.now());
 
   // Frontend UI ticker only - visual animation, no database saves
@@ -999,8 +1005,130 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
         </div>
       ) : <p className="active-nodes-empty">No active mining nodes.</p>}
     </section>
+    <ReferralCircle userId={userId} />
     <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
   </div>;
+}
+
+const REFERRAL_COMMISSION_RATE = 0.1;
+
+type ReferralReferee = { id: string; label: string; joinedAt: string | null; isPremium: boolean };
+type ReferralProfileRow = { id: string; full_name: string | null; email: string | null; created_at: string | null };
+
+function ReferralCircle({ userId }: { userId: string }) {
+  const [refereeCount, setRefereeCount] = useState<number | null>(null);
+  const [premiumCount, setPremiumCount] = useState(0);
+  const [commissions, setCommissions] = useState(0);
+  const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [referees, setReferees] = useState<ReferralReferee[]>([]);
+  const [showReferees, setShowReferees] = useState(false);
+  const [showBonuses, setShowBonuses] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadReferralStats() {
+      const nowIso = new Date().toISOString();
+      const [ownProfile, refereesResult, rewardsResult] = await Promise.all([
+        supabase.from("profiles").select("referral_code").eq("id", userId).maybeSingle(),
+        supabase.from("profiles").select("id, full_name, email, created_at").eq("referred_by", userId),
+        supabase.from("referral_rewards").select("amount").eq("referrer_id", userId),
+      ]);
+      if (cancelled) return;
+
+      const refereeRows = (refereesResult.error ? [] : refereesResult.data ?? []) as ReferralProfileRow[];
+      const rewardRows = (rewardsResult.error ? [] : rewardsResult.data ?? []) as { amount?: unknown }[];
+      const totalCommissions = rewardRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+      const premiumIds = new Set<string>();
+      if (refereeRows.length > 0) {
+        const { data: paidRows } = await supabase
+          .from("booster_activations")
+          .select("user_id, tier")
+          .in("user_id", refereeRows.map((row) => row.id))
+          .eq("status", "active")
+          .gt("expires_at", nowIso)
+          .neq("tier", FREE_TIER);
+        for (const row of (paidRows ?? []) as { user_id?: string | null }[]) {
+          if (row.user_id) premiumIds.add(row.user_id);
+        }
+      }
+      if (cancelled) return;
+
+      setReferralCode(typeof ownProfile.data?.referral_code === "string" ? ownProfile.data.referral_code : null);
+      setRefereeCount(refereeRows.length);
+      setPremiumCount(premiumIds.size);
+      setCommissions(totalCommissions);
+      setReferees(refereeRows.map((row) => ({
+        id: row.id,
+        label: row.full_name?.trim() || row.email || "RTR member",
+        joinedAt: row.created_at,
+        isPremium: premiumIds.has(row.id),
+      })));
+    }
+    void loadReferralStats().catch((error: unknown) => {
+      console.error("Failed to load referral stats:", error);
+      if (!cancelled) setRefereeCount(0);
+    });
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  return (
+    <section className="referral-circle-panel" aria-label="Referral tracking">
+      <div className="section-heading"><div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div></div>
+      <div className="referral-circle" role="group" aria-label="Referral statistics">
+        <button type="button" className="referral-segment referral-segment-tl" onClick={() => setShowReferees(true)}>
+          <UserRound size={15} />
+          <strong>{refereeCount ?? "—"}</strong>
+          <span>Referrals</span>
+        </button>
+        <button type="button" className="referral-segment referral-segment-tr" onClick={() => setShowReferees(true)}>
+          <Crown size={15} />
+          <strong>{refereeCount === null ? "—" : premiumCount}</strong>
+          <span>Premium</span>
+        </button>
+        <button type="button" className="referral-segment referral-segment-mid" onClick={() => setShowBonuses((open) => !open)}>
+          <WalletIcon size={15} />
+          <strong>{refereeCount === null ? "—" : `$${commissions.toFixed(2)}`}</strong>
+          <span>Commissions</span>
+        </button>
+        <button type="button" className="referral-segment referral-segment-bottom" onClick={() => setShowBonuses((open) => !open)} aria-expanded={showBonuses}>
+          <Sparkles size={15} />
+          <span className="referral-code-chip">{referralCode ?? "…"}</span>
+          <span>Invite &amp; earn</span>
+        </button>
+      </div>
+      {showBonuses && (
+        <div className="referral-bonus-card">
+          <h3>Referral Bonus Payouts</h3>
+          <p className="referral-bonus-intro">Earn {Math.round(REFERRAL_COMMISSION_RATE * 100)}% commission when your referrals activate a paid tier.</p>
+          <ul className="referral-tier-list">
+            {tiers.slice(1).map(([name, price]) => (
+              <li key={name}><span>{name}</span><strong>${((Number(price) || 0) * REFERRAL_COMMISSION_RATE).toFixed(2)}</strong></li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {showReferees && (
+        <div className="portfolio-modal-backdrop" onClick={() => setShowReferees(false)}>
+          <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Your referrals" onClick={(event) => event.stopPropagation()}>
+            <div className="portfolio-modal-header"><h3>Your Referrals</h3><button className="icon-button" type="button" onClick={() => setShowReferees(false)} aria-label="Close"><X size={18} /></button></div>
+            {referees.length === 0 ? (
+              <p className="portfolio-modal-caption">No referrals yet. Share your code {referralCode ? <strong>{referralCode}</strong> : ""} to start earning.</p>
+            ) : (
+              <ul className="referral-list">
+                {referees.map((referee) => (
+                  <li key={referee.id}>
+                    <span>{referee.label}</span>
+                    <em className={referee.isPremium ? "referral-premium" : ""}>{referee.isPremium ? "Premium" : "Member"}</em>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
 function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOpenDeposit }: { market: MarketAsset[]; activeWalletAddress: Address | null; walletProfileLoading: boolean; onOpenDeposit: () => void }) {
   const [isPrivate, setIsPrivate] = useState(false);
@@ -1318,6 +1446,8 @@ function AuthOverlay() {
   const [recoveryCode, setRecoveryCode] = useState("");
   const [recoveryPassword, setRecoveryPassword] = useState("");
   const [enteredToken, setEnteredToken] = useState("");
+  const [referralCode, setReferralCode] = useState("");
+  const [referralLocked, setReferralLocked] = useState(false);
   const [showDobInfo, setShowDobInfo] = useState(false);
   const [emailVisible, setEmailVisible] = useState(true);
   const [authPreferencesReady, setAuthPreferencesReady] = useState(false);
@@ -1353,11 +1483,16 @@ function AuthOverlay() {
 
   useEffect(() => {
     const savedMode = window.sessionStorage.getItem("rtr-auth-view");
-    setMode(savedMode === "signup" || savedMode === "recovery" ? savedMode : "login");
+    const urlReferral = new URLSearchParams(window.location.search).get("ref")?.trim().toUpperCase() ?? "";
+    setMode(savedMode === "signup" || savedMode === "recovery" ? savedMode : urlReferral ? "signup" : "login");
     setEmail(readStoredEmail());
     setSignupVerification(window.sessionStorage.getItem("rtr-signup-verification") === "true");
     setEmailVisible(window.localStorage.getItem("rtr-email-visible") !== "false");
     window.sessionStorage.removeItem("rtr-signup-email");
+    if (urlReferral) {
+      setReferralCode(urlReferral.slice(0, 32));
+      setReferralLocked(true);
+    }
     setAuthPreferencesReady(true);
   }, []);
 
@@ -1394,6 +1529,8 @@ function AuthOverlay() {
       setDateOfBirth("");
       setConfirmPin("");
       setEnteredToken("");
+      setReferralCode("");
+      setReferralLocked(false);
       setRecoveryCode("");
       setRecoveryPassword("");
       setSignupVerification(false);
@@ -1552,11 +1689,34 @@ function AuthOverlay() {
 
       const normalizedEmail = email.trim().toLowerCase();
       saveStoredEmail(normalizedEmail);
+
+      // Resolve the optional referral code to the inviter's profile id.
+      // Best-effort: a failed lookup never blocks registration.
+      let referredById: string | null = null;
+      const normalizedReferral = referralCode.trim().toUpperCase();
+      if (normalizedReferral) {
+        try {
+          const resolveResponse = await fetchWithTimeout("/api/referral/resolve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: normalizedReferral }),
+          });
+          const resolveBody = await resolveResponse.json() as { id?: string | null };
+          if (resolveResponse.ok && typeof resolveBody.id === "string") {
+            referredById = resolveBody.id;
+          }
+        } catch {
+          // Referral resolution is best-effort - never block registration.
+        }
+      }
+
       const { error: profileError } = await supabase.from("profiles").upsert({
         id: result.data.user.id,
         email: normalizedEmail,
         full_name: fullName.trim(),
         date_of_birth: dateOfBirth,
+        referral_code: generateReferralCode(),
+        ...(referredById ? { referred_by: referredById } : {}),
       }, { onConflict: "id" });
       if (profileError && !/row-level security|permission denied/i.test(profileError.message)) {
         setMessage("Your account was created, but your profile could not be saved. Please contact support.");
@@ -1726,6 +1886,8 @@ function AuthOverlay() {
             <label>Create 6-digit PIN<div className="pin-input-wrap"><input type="password" value={pinState} onChange={(event) => setPinState(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             <label>Confirm 6-digit PIN<div className="pin-input-wrap"><input type="password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
+            <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
+            {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isRecovery ? "Send recovery code" : "Register"}</button>
