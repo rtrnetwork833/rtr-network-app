@@ -519,7 +519,9 @@ button { font: inherit; }
   border-radius: 50%;
   overflow: hidden;
   border: 1px solid rgba(6, 182, 212, 0.35);
-  background: linear-gradient(160deg, rgba(13, 27, 46, 0.92), rgba(8, 16, 32, 0.92));
+  background:
+    radial-gradient(120% 120% at 30% 18%, rgba(37, 99, 235, 0.5), transparent 62%),
+    linear-gradient(160deg, rgba(23, 37, 84, 0.95), rgba(13, 27, 46, 0.92) 55%, rgba(8, 16, 32, 0.95));
   box-shadow:
     0 0 0 2px rgba(37, 99, 235, 0.55),
     0 0 0 4px rgba(6, 182, 212, 0.3),
