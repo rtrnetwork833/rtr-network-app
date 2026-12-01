@@ -469,6 +469,7 @@ export default function Home() {
   const [depositStorageReady, setDepositStorageReady] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [activations, setActivations] = useState<Activation[]>([]);
+  const [referralCommissions, setReferralCommissions] = useState(0);
   const [isFreeActivationPending, setIsFreeActivationPending] = useState(false);
   const freeActivationPendingRef = useRef(false);
   const sessionUserIdRef = useRef<string | null | undefined>(undefined);
@@ -858,6 +859,7 @@ export default function Home() {
     setProfileName(null);
     setAvatar(null);
     setActivations([]);
+    setReferralCommissions(0);
     setBalance(0);
     setBalanceLoadedAt(Date.now());
 
@@ -912,7 +914,7 @@ export default function Home() {
 
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} />}
+        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} referralCommissions={referralCommissions} onReferralCommissions={setReferralCommissions} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <PlaceholderView icon={<Activity />} title="Trading desk" text="Execution routing is secured through the RTR relay." />}
@@ -940,7 +942,7 @@ export default function Home() {
   );
 }
 
-function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string }) {
+function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, referralCommissions, onReferralCommissions }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; referralCommissions: number; onReferralCommissions: (total: number) => void }) {
   const [now, setNow] = useState(() => Date.now());
 
   // Frontend UI ticker only - visual animation, no database saves
@@ -1005,24 +1007,21 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
         </div>
       ) : <p className="active-nodes-empty">No active mining nodes.</p>}
     </section>
-    <ReferralCircle userId={userId} />
-    <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
+    <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
+    <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div><div><span>Referral Earnings</span><strong>{referralCommissions.toFixed(2)} RTR</strong></div></div>
   </div>;
 }
-
-const REFERRAL_COMMISSION_RATE = 0.1;
 
 type ReferralReferee = { id: string; label: string; joinedAt: string | null; isPremium: boolean };
 type ReferralProfileRow = { id: string; full_name: string | null; email: string | null; created_at: string | null };
 
-function ReferralCircle({ userId }: { userId: string }) {
+function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCommissionsChange?: (total: number) => void }) {
   const [refereeCount, setRefereeCount] = useState<number | null>(null);
   const [premiumCount, setPremiumCount] = useState(0);
   const [commissions, setCommissions] = useState(0);
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [referees, setReferees] = useState<ReferralReferee[]>([]);
   const [showReferees, setShowReferees] = useState(false);
-  const [showBonuses, setShowBonuses] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -1058,6 +1057,7 @@ function ReferralCircle({ userId }: { userId: string }) {
       setRefereeCount(refereeRows.length);
       setPremiumCount(premiumIds.size);
       setCommissions(totalCommissions);
+      onCommissionsChange?.(totalCommissions);
       setReferees(refereeRows.map((row) => ({
         id: row.id,
         label: row.full_name?.trim() || row.email || "RTR member",
@@ -1086,28 +1086,17 @@ function ReferralCircle({ userId }: { userId: string }) {
           <strong>{refereeCount === null ? "—" : premiumCount}</strong>
           <span>Premium</span>
         </button>
-        <button type="button" className="referral-segment referral-segment-mid" onClick={() => setShowBonuses((open) => !open)}>
+        <div className="referral-segment referral-segment-mid">
           <WalletIcon size={15} />
-          <strong>{refereeCount === null ? "—" : `$${commissions.toFixed(2)}`}</strong>
+          <strong>{refereeCount === null ? "—" : `${commissions.toFixed(2)} RTR`}</strong>
           <span>Commissions</span>
-        </button>
-        <button type="button" className="referral-segment referral-segment-bottom" onClick={() => setShowBonuses((open) => !open)} aria-expanded={showBonuses}>
+        </div>
+        <div className="referral-segment referral-segment-bottom">
           <Sparkles size={15} />
           <span className="referral-code-chip">{referralCode ?? "…"}</span>
           <span>Invite &amp; earn</span>
-        </button>
-      </div>
-      {showBonuses && (
-        <div className="referral-bonus-card">
-          <h3>Referral Bonus Payouts</h3>
-          <p className="referral-bonus-intro">Earn {Math.round(REFERRAL_COMMISSION_RATE * 100)}% commission when your referrals activate a paid tier.</p>
-          <ul className="referral-tier-list">
-            {tiers.slice(1).map(([name, price]) => (
-              <li key={name}><span>{name}</span><strong>${((Number(price) || 0) * REFERRAL_COMMISSION_RATE).toFixed(2)}</strong></li>
-            ))}
-          </ul>
         </div>
-      )}
+      </div>
       {showReferees && (
         <div className="portfolio-modal-backdrop" onClick={() => setShowReferees(false)}>
           <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Your referrals" onClick={(event) => event.stopPropagation()}>
