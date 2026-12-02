@@ -518,11 +518,12 @@ button { font: inherit; }
   margin: 4px auto 0;
   border-radius: 50%;
   overflow: hidden;
-  border: 1px solid rgba(6, 182, 212, 0.35);
-  background: linear-gradient(145deg, #1E40AF, #1D4ED8 55%, #2563EB);
+  border: 1px solid rgba(6, 182, 212, 0.55);
+  background: radial-gradient(circle at 50% 45%, #1E40AF 0%, #1D4ED8 58%, #2563EB 100%);
   box-shadow:
-    0 0 0 2px rgba(37, 99, 235, 0.55),
-    0 0 0 4px rgba(6, 182, 212, 0.3),
+    0 0 0 2px rgba(6, 182, 212, 1),
+    0 0 0 7px rgba(37, 99, 235, 0.95),
+    0 0 0 10px rgba(37, 99, 235, 0.3),
     0 0 15px rgba(6, 182, 212, 0.3),
     0 0 38px rgba(37, 99, 235, 0.35),
     inset 0 0 20px rgba(6, 182, 212, 0.4);
