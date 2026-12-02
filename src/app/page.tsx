@@ -1022,6 +1022,11 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [referees, setReferees] = useState<ReferralReferee[]>([]);
   const [showReferees, setShowReferees] = useState(false);
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkCode, setLinkCode] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkMessage, setLinkMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     let cancelled = false;
@@ -1072,9 +1077,38 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
     return () => { cancelled = true; };
   }, [userId]);
 
+  async function linkReferrer(event: React.FormEvent) {
+    event.preventDefault();
+    const codeValue = linkCode.trim().toUpperCase();
+    if (!codeValue || linkBusy) return;
+    setLinkBusy(true);
+    setLinkMessage(null);
+    try {
+      const { data: resultMessage, error } = await supabase.rpc('link_referrer_via_code', { target_user_id: userId, input_code: codeValue });
+      if (error) throw error;
+      const messageText = typeof resultMessage === "string" ? resultMessage : JSON.stringify(resultMessage ?? "");
+      if (messageText.includes("ERROR")) {
+        setLinkMessage({ kind: "error", text: messageText });
+        return;
+      }
+      setLinkMessage({ kind: "success", text: "Referral account linked successfully." });
+      window.setTimeout(() => {
+        setShowLinkModal(false);
+        setLinkCode("");
+        setLinkMessage(null);
+      }, 1400);
+    } catch (linkError: unknown) {
+      console.error("Failed to link referrer:", linkError);
+      setLinkMessage({ kind: "error", text: "Unable to link this referral code right now. Please try again." });
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
   return (
     <section className="referral-circle-panel" aria-label="Referral tracking">
       <div className="section-heading"><div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div></div>
+      <div className="referral-circle-stage">
       <div className="referral-circle" role="group" aria-label="Referral statistics">
         <button type="button" className="referral-segment referral-segment-tl" onClick={() => setShowReferees(true)}>
           <UserRound size={15} />
@@ -1097,6 +1131,37 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
           <span>Invite &amp; earn</span>
         </div>
       </div>
+      <button type="button" className="referral-link-button" onClick={() => { setLinkMessage(null); setShowLinkModal(true); }}>
+        <KeyRound size={15} />
+        <span>Enter Invite Code</span>
+      </button>
+      </div>
+      <button type="button" className="referral-promo-card" onClick={() => router.push("/benefits")}>
+        <span className="eyebrow">BASE NETWORK ECOSYSTEM</span>
+        <strong>RTR Network Ecosystem Protocol &amp; Node Incentives</strong>
+        <span className="referral-promo-cta">View protocol specification <ChevronRight size={14} /></span>
+      </button>
+      {showLinkModal && (
+        <div className="portfolio-modal-backdrop" onClick={() => !linkBusy && setShowLinkModal(false)}>
+          <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Link referrer" onClick={(event) => event.stopPropagation()}>
+            <div className="portfolio-modal-header"><h3>Link Referrer</h3><button className="icon-button" type="button" onClick={() => setShowLinkModal(false)} aria-label="Close" disabled={linkBusy}><X size={18} /></button></div>
+            <p className="portfolio-modal-caption">Enter the invite code shared by the member who referred you.</p>
+            <form onSubmit={linkReferrer}>
+              <label className="referral-link-label">Referral code
+                <input className="referral-link-input" type="text" value={linkCode} onChange={(event) => setLinkCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" required />
+              </label>
+              {linkMessage && (
+                <div className={`referral-link-message ${linkMessage.kind === "error" ? "referral-link-error" : "referral-link-success"}`} role="alert">
+                  {linkMessage.text}
+                </div>
+              )}
+              <button className="primary-button auth-submit" type="submit" disabled={linkBusy || !linkCode.trim()}>
+                {linkBusy ? "Linking account..." : "Link Account"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
       {showReferees && (
         <div className="portfolio-modal-backdrop" onClick={() => setShowReferees(false)}>
           <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Your referrals" onClick={(event) => event.stopPropagation()}>
