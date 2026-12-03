@@ -1021,8 +1021,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   const [commissions, setCommissions] = useState(0);
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [referees, setReferees] = useState<ReferralReferee[]>([]);
-  const [showReferees, setShowReferees] = useState(false);
-  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [activePanel, setActivePanel] = useState<"referrals" | "premium" | "link" | null>(null);
   const [linkCode, setLinkCode] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
@@ -1093,9 +1092,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
       }
       setLinkMessage({ kind: "success", text: "Referral account linked successfully." });
       window.setTimeout(() => {
-        setShowLinkModal(false);
-        setLinkCode("");
-        setLinkMessage(null);
+        closeReferralPanel();
       }, 1400);
     } catch (linkError: unknown) {
       console.error("Failed to link referrer:", linkError);
@@ -1105,17 +1102,25 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
     }
   }
 
+  function closeReferralPanel() {
+    setActivePanel(null);
+    setLinkMessage(null);
+  }
+
+  const panelReferees = activePanel === "premium" ? referees.filter((referee) => referee.isPremium) : referees;
+  const panelTitle = activePanel === "premium" ? "Premium Referrals" : "Your Referrals";
+
   return (
     <section className="referral-circle-panel" aria-label="Referral tracking">
       <div className="section-heading"><div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div></div>
       <div className="referral-circle-stage">
       <div className="referral-circle" role="group" aria-label="Referral statistics">
-        <button type="button" className="referral-segment referral-segment-tl" onClick={() => setShowReferees(true)}>
+        <button type="button" className="referral-segment referral-segment-tl" onClick={() => setActivePanel("referrals")}>
           <UserRound size={15} />
           <strong>{refereeCount ?? "—"}</strong>
           <span>Referrals</span>
         </button>
-        <button type="button" className="referral-segment referral-segment-tr" onClick={() => setShowReferees(true)}>
+        <button type="button" className="referral-segment referral-segment-tr" onClick={() => setActivePanel("premium")}>
           <Crown size={15} />
           <strong>{refereeCount === null ? "—" : premiumCount}</strong>
           <span>Premium</span>
@@ -1131,7 +1136,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
           <span>Invite &amp; earn</span>
         </div>
       </div>
-      <button type="button" className="referral-link-button" onClick={() => { setLinkMessage(null); setShowLinkModal(true); }}>
+      <button type="button" className="referral-link-button" onClick={() => { setLinkMessage(null); setActivePanel("link"); }}>
         <KeyRound size={15} />
         <span>Enter Invite Code</span>
       </button>
@@ -1141,42 +1146,42 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
         <strong>RTR Network Ecosystem Protocol &amp; Node Incentives</strong>
         <span className="referral-promo-cta">View protocol specification <ChevronRight size={14} /></span>
       </button>
-      {showLinkModal && (
-        <div className="portfolio-modal-backdrop" onClick={() => !linkBusy && setShowLinkModal(false)}>
-          <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Link referrer" onClick={(event) => event.stopPropagation()}>
-            <div className="portfolio-modal-header"><h3>Link Referrer</h3><button className="icon-button" type="button" onClick={() => setShowLinkModal(false)} aria-label="Close" disabled={linkBusy}><X size={18} /></button></div>
-            <p className="portfolio-modal-caption">Enter the invite code shared by the member who referred you.</p>
-            <form onSubmit={linkReferrer}>
-              <label className="referral-link-label">Referral code
-                <input className="referral-link-input" type="text" value={linkCode} onChange={(event) => setLinkCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" required />
-              </label>
-              {linkMessage && (
-                <div className={`referral-link-message ${linkMessage.kind === "error" ? "referral-link-error" : "referral-link-success"}`} role="alert">
-                  {linkMessage.text}
-                </div>
-              )}
-              <button className="primary-button auth-submit" type="submit" disabled={linkBusy || !linkCode.trim()}>
-                {linkBusy ? "Linking account..." : "Link Account"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-      {showReferees && (
-        <div className="portfolio-modal-backdrop" onClick={() => setShowReferees(false)}>
-          <div className="portfolio-modal referral-modal" role="dialog" aria-modal="true" aria-label="Your referrals" onClick={(event) => event.stopPropagation()}>
-            <div className="portfolio-modal-header"><h3>Your Referrals</h3><button className="icon-button" type="button" onClick={() => setShowReferees(false)} aria-label="Close"><X size={18} /></button></div>
-            {referees.length === 0 ? (
-              <p className="portfolio-modal-caption">No referrals yet. Share your code {referralCode ? <strong>{referralCode}</strong> : ""} to start earning.</p>
+      {activePanel !== null && (
+        <div className="referral-panel" role="dialog" aria-modal="true" aria-label={activePanel === "link" ? "Link referrer" : panelTitle}>
+          <header className="referral-panel-header">
+            <button className="settings-back referral-panel-back" type="button" onClick={closeReferralPanel} aria-label="Go back" disabled={linkBusy}>
+              <ChevronRight size={22} />
+            </button>
+            <h2>{activePanel === "link" ? "Link Referrer" : panelTitle}</h2>
+            <span className="referral-panel-spacer" />
+          </header>
+          <div className="referral-panel-body">
+            {activePanel === "link" ? (
+              <form className="referral-link-form" onSubmit={linkReferrer}>
+                <input className="referral-link-input" type="text" value={linkCode} onChange={(event) => setLinkCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" placeholder="Enter invite code (e.g. RTR-1A2B3C4D)" required />
+                <button className="referral-link-submit" type="submit" disabled={linkBusy || !linkCode.trim()}>
+                  {linkBusy ? "LINKING..." : "LINK ACCOUNT"}
+                </button>
+              </form>
+            ) : panelReferees.length === 0 ? (
+              <p className="referral-panel-empty">No referrals yet. Share your code {referralCode ? <strong>{referralCode}</strong> : ""} to start earning.</p>
             ) : (
               <ul className="referral-list">
-                {referees.map((referee) => (
+                {panelReferees.map((referee) => (
                   <li key={referee.id}>
                     <span>{referee.label}</span>
                     <em className={referee.isPremium ? "referral-premium" : ""}>{referee.isPremium ? "Premium" : "Member"}</em>
                   </li>
                 ))}
               </ul>
+            )}
+            {activePanel === "link" && linkMessage && (
+              <div className={`referral-link-message ${linkMessage.kind === "error" ? "referral-link-error" : "referral-link-success"}`} role="alert">
+                {linkMessage.text}
+              </div>
+            )}
+            {activePanel === "link" && (
+              <p className="portfolio-modal-caption">Enter the invite code shared by the member who referred you.</p>
             )}
           </div>
         </div>
