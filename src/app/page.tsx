@@ -1286,7 +1286,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
               <h2>SECURE HIGH-PERFORMANCE BLOCKCHAIN SCALING SECURED BY THE BASE LAYER-2 NETWORK</h2>
 
               <h3>1. Executive Summary &amp; Core Infrastructure Alignment</h3>
-              <p>The RTR Network (rtrnetwork.com) represents a high-throughput, enterprise-grade cryptographic mining and computation network engineered specifically for decentralized data distribution. Built upon and explicitly secured by the Base Layer-2 network ecosystem, the RTR protocol leverages cutting-edge optimistic rollups to deliver low-latency transaction validation, institutional security parameters, and unparalleled throughput scaling.</p>
+              <p>The RTR Network (Real-Time Rewards Network, accessible at rtrnetwork.com) represents a high-throughput, enterprise-grade cryptographic mining and computation network engineered specifically for decentralized data distribution. Built upon and explicitly secured by the Base Layer-2 network ecosystem, the RTR protocol leverages cutting-edge optimistic rollups to deliver low-latency transaction validation, institutional security parameters, and unparalleled throughput scaling.</p>
               <p>To expand global node density and achieve distributed network resilience, the protocol utilizes an automated, cryptographically secured Node Affiliate Incentive Engine. This mechanism rewards active ecosystem participants for anchoring new node allocations, thereby accelerating infrastructure scaling while maintaining compliance and computational integrity across the Base consensus layer.</p>
 
               <h3>2. The Mechanics of the Automated Smart-Contract Affiliate Engine</h3>
@@ -1670,11 +1670,11 @@ function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurc
           <div className="referral-panel-body protocol-panel-body">
             <article className="benefits-document">
               <span className="eyebrow">RTR NETWORK ECOSYSTEM</span>
-              <h1>THE RTR NETWORK HARDWARE SPECIFICATION &amp; PROTOCOL FISCAL INFRASTRUCTURE PROTOCOL</h1>
+              <h1>THE REAL-TIME REWARDS (RTR) NETWORK HARDWARE SPECIFICATION &amp; PROTOCOL FISCAL INFRASTRUCTURE PROTOCOL</h1>
               <h2>REGULATORY COMPLIANCE, ON-CHAIN TRANSPARENCY, AND MASTER LAYER-2 SECURITY RULES</h2>
 
               <h3>1. Purpose of Infrastructure Upgrades &amp; Transparent Asset Allocation</h3>
-              <p>The secondary computation tiers hosted within the RTR Network Protocol Store (rtrnetwork.com) represent formalized decentralized cloud computing infrastructure agreements. When an ecosystem operator initiates an asset deployment to upgrade their processing capacity beyond the baseline trial tier ("Free Node Booster"), they are actively provisioning dedicated processing allocations directly out of the deployment treasury.</p>
+              <p>The secondary computation tiers hosted within the Real-Time Rewards (RTR) Network Protocol Store (rtrnetwork.com) represent formalized decentralized cloud computing infrastructure agreements. When an ecosystem operator initiates an asset deployment to upgrade their processing capacity beyond the baseline trial tier ("Free Node Booster"), they are actively provisioning dedicated processing allocations directly out of the deployment treasury.</p>
               <p>Each upscale tier introduces specific hardware resource definitions optimized for scaling data processing density over fixed, immutable 30-day runtime cycles. This resource framework serves a critical macroeconomic stabilization function: by requiring operators to align capital deposits with real computing runtime provisions, the protocol completely mitigates network congestion, blocks botting loops, and builds long-term operational resilience across the ecosystem’s Base L2 infrastructure node cluster.</p>
 
               <h3>2. Base Network Smart-Contract Deployment &amp; Public Verifiability</h3>
