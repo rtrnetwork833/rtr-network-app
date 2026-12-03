@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import BenefitsBackButton from "./back-button";
 
 export const metadata = {
   title: "RTR Network Protocol Specification",
@@ -10,11 +9,9 @@ export default function BenefitsPage() {
   return (
     <main className="app-shell benefits-shell">
       <header className="topbar">
-        <Link className="settings-back" href="/" aria-label="Back to dashboard">
-          <ChevronRight size={20} />
-        </Link>
+        <BenefitsBackButton />
         <strong className="settings-top-title">Protocol Specification</strong>
-        <div className="avatar-button" aria-hidden="true" />
+        <img className="benefits-logo" src="http://rtrnetwork.com/logo.png" alt="RTR Network" width={40} height="auto" />
       </header>
       <section className="content-scroll benefits-content">
         <article className="benefits-document">

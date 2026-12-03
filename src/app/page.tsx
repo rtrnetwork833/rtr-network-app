@@ -562,6 +562,19 @@ export default function Home() {
     if (visibilityReady) window.localStorage.setItem("rtr-balance-visible", String(!isBalanceHidden));
   }, [isBalanceHidden, visibilityReady]);
 
+  // Restore the exact scroll position when returning from /benefits so the
+  // user lands back on the Referral Tracking Circle block they left.
+  useEffect(() => {
+    const savedScroll = window.sessionStorage.getItem("rtr-scroll-y");
+    if (savedScroll === null) return;
+    window.sessionStorage.removeItem("rtr-scroll-y");
+    const target = Number(savedScroll);
+    if (!Number.isFinite(target)) return;
+    const restore = () => window.scrollTo({ top: target });
+    restore();
+    window.requestAnimationFrame(restore);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     let walletRequestId = 0;
@@ -1025,6 +1038,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   const [linkCode, setLinkCode] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const panelHistoryPushed = useRef(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -1076,6 +1090,32 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
     return () => { cancelled = true; };
   }, [userId]);
 
+  // Hardware back-button integration: each open panel registers a virtual
+  // history step so Android/iOS/desktop back gestures dismiss the panel
+  // natively instead of navigating away. Body scroll is locked while open.
+  useEffect(() => {
+    if (activePanel === null) {
+      panelHistoryPushed.current = false;
+      document.body.style.overflow = "";
+      return;
+    }
+    if (!panelHistoryPushed.current) {
+      window.history.pushState({ referralPanel: activePanel }, "");
+      panelHistoryPushed.current = true;
+    }
+    document.body.style.overflow = "hidden";
+    const onPopState = () => {
+      panelHistoryPushed.current = false;
+      setActivePanel(null);
+      setLinkMessage(null);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      document.body.style.overflow = "";
+    };
+  }, [activePanel]);
+
   async function linkReferrer(event: React.FormEvent) {
     event.preventDefault();
     const codeValue = linkCode.trim().toUpperCase();
@@ -1105,6 +1145,11 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   function closeReferralPanel() {
     setActivePanel(null);
     setLinkMessage(null);
+    // Consume the virtual history step pushed when the panel opened so the
+    // browser back stack stays clean for subsequent hardware back presses.
+    if (window.history.state?.referralPanel) {
+      window.history.back();
+    }
   }
 
   const panelReferees = activePanel === "premium" ? referees.filter((referee) => referee.isPremium) : referees;
@@ -1141,7 +1186,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
         <span>Enter Invite Code</span>
       </button>
       </div>
-      <button type="button" className="referral-promo-card" onClick={() => router.push("/benefits")}>
+      <button type="button" className="referral-promo-card" onClick={() => { window.sessionStorage.setItem("rtr-scroll-y", String(window.scrollY)); router.push("/benefits"); }}>
         <span className="eyebrow">BASE NETWORK ECOSYSTEM</span>
         <strong>RTR Network Ecosystem Protocol &amp; Node Incentives</strong>
         <span className="referral-promo-cta">View protocol specification <ChevronRight size={14} /></span>
