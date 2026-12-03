@@ -688,6 +688,47 @@ button { font: inherit; }
 .referral-promo-card strong { font-size: 12px; font-weight: 800; letter-spacing: 0.02em; }
 .referral-promo-cta { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; color: #38BDF8; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
 
+/* Referral privacy (eye) toggle */
+.referral-privacy-toggle {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #38BDF8;
+  background: rgba(37, 99, 235, 0.18);
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.referral-privacy-toggle:hover { color: #FFFFFF; border-color: rgba(6, 182, 212, 0.7); box-shadow: 0 0 12px rgba(6, 182, 212, 0.3); }
+.referral-privacy-toggle[aria-pressed="true"] { color: #F5C451; border-color: rgba(245, 196, 81, 0.45); }
+
+/* Upgrades → infrastructure specification doorway card */
+.upgrades-info-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  border: 1px solid rgba(37, 99, 235, 0.55);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.45), rgba(8, 16, 32, 0.8));
+  color: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 0 20px rgba(37, 99, 235, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.upgrades-info-card:hover { transform: translateY(-2px); box-shadow: 0 0 28px rgba(37, 99, 235, 0.45); }
+.upgrades-info-card .eyebrow { color: #7DD3FC; margin-bottom: 0; }
+.upgrades-info-card > strong { font-size: 14px; font-weight: 800; letter-spacing: 0.02em; line-height: 1.35; }
+.upgrades-info-subtitle { font-size: 11px; font-weight: 500; line-height: 1.6; color: #CBD5E1; }
+
 /* Protocol Specification overlay document */
 .protocol-panel-body { width: min(760px, 100%); }
 .benefits-document { max-width: 720px; margin: 0 auto; padding: 8px 4px 30px; color: #c3c8d0; font-size: 13px; line-height: 1.75; }

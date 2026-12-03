@@ -528,6 +528,20 @@ export default function Home() {
     return () => window.clearTimeout(mountTimer);
   }, []);
 
+  // Restore the Protocol Store scroll position when returning from
+  // /upgrades-info so the user lands back on the tier list they left.
+  useEffect(() => {
+    if (!navigationReady || view !== "upgrades") return;
+    const savedScroll = window.sessionStorage.getItem("rtr-upgrades-scroll");
+    if (savedScroll === null) return;
+    window.sessionStorage.removeItem("rtr-upgrades-scroll");
+    const target = Number(savedScroll);
+    if (!Number.isFinite(target)) return;
+    const restore = () => window.scrollTo({ top: target });
+    restore();
+    window.requestAnimationFrame(restore);
+  }, [navigationReady, view]);
+
   useEffect(() => {
     if (navigationReady) window.localStorage.setItem("active_tab", view);
   }, [navigationReady, view]);
@@ -1026,8 +1040,16 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [showProtocol, setShowProtocol] = useState(false);
+  const [isReferralDataHidden, setIsReferralDataHidden] = useState(() =>
+    typeof window !== "undefined" && window.localStorage.getItem("rtr-referral-hidden") === "1",
+  );
   const panelHistoryPushed = useRef(false);
   const protocolHistoryPushed = useRef(false);
+
+  // Privacy toggle persists across sessions/renders via localStorage.
+  useEffect(() => {
+    window.localStorage.setItem("rtr-referral-hidden", isReferralDataHidden ? "1" : "0");
+  }, [isReferralDataHidden]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1177,22 +1199,33 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
 
   return (
     <section className="referral-circle-panel" aria-label="Referral tracking">
-      <div className="section-heading"><div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div></div>
+      <div className="section-heading">
+        <div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div>
+        <button
+          type="button"
+          className="referral-privacy-toggle"
+          onClick={() => setIsReferralDataHidden((hidden) => !hidden)}
+          aria-label={isReferralDataHidden ? "Show referral metrics" : "Hide referral metrics"}
+          aria-pressed={isReferralDataHidden}
+        >
+          {isReferralDataHidden ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </div>
       <div className="referral-circle-stage">
       <div className="referral-circle" role="group" aria-label="Referral statistics">
         <button type="button" className="referral-segment referral-segment-tl" onClick={() => setActivePanel("referrals")}>
           <UserRound size={15} />
-          <strong>{refereeCount ?? "—"}</strong>
+          <strong>{isReferralDataHidden ? "••••" : (refereeCount ?? "—")}</strong>
           <span>Referrals</span>
         </button>
         <button type="button" className="referral-segment referral-segment-tr" onClick={() => setActivePanel("premium")}>
           <Crown size={15} />
-          <strong>{refereeCount === null ? "—" : premiumCount}</strong>
+          <strong>{isReferralDataHidden ? "••••" : (refereeCount === null ? "—" : premiumCount)}</strong>
           <span>Premium</span>
         </button>
         <div className="referral-segment referral-segment-mid">
           <WalletIcon size={15} />
-          <strong>{refereeCount === null ? "—" : `${commissions.toFixed(2)} RTR`}</strong>
+          <strong>{isReferralDataHidden ? "••••" : (refereeCount === null ? "—" : `${commissions.toFixed(2)} RTR`)}</strong>
           <span>Commissions</span>
         </div>
         <div className="referral-segment referral-segment-bottom">
@@ -1545,6 +1578,7 @@ function SplashGate({ exiting }: { exiting: boolean }) {
 }
 
 function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurchase: (tier: (typeof tiers)[number]) => Promise<void>; activations: Activation[]; isFreeActivationPending: boolean }) {
+  const router = useRouter();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -1562,6 +1596,19 @@ function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurc
         <h2>Choose your node tier</h2>
         <p>Every paid tier runs for a fixed 30-day cycle and streams allocation directly from the deployment treasury.</p>
       </div>
+      <button
+        type="button"
+        className="upgrades-info-card"
+        onClick={() => {
+          window.sessionStorage.setItem("rtr-upgrades-scroll", String(window.scrollY));
+          router.push("/upgrades-info");
+        }}
+      >
+        <span className="eyebrow">ECOSYSTEM FRAMEWORK</span>
+        <strong>Ecosystem Infrastructure Framework &amp; Calculation Protocol</strong>
+        <span className="upgrades-info-subtitle">Review the technical specifications, compliance standards, and server-side Cloud-RPC cryptographic auditing parameters governing our 10 tier network computation licenses. Click to view full protocol documentation.</span>
+        <span className="referral-promo-cta">View protocol documentation <ChevronRight size={14} /></span>
+      </button>
       <div className="tier-list">
         {tiers.map((tier, index) => {
           const isFreeTier = tier[0] === FREE_TIER;
