@@ -6,17 +6,28 @@ interface MeldWidgetResponse {
   widgetUrl?: unknown;
 }
 
+function getMeldEnvironment() {
+  return process.env.MELD_ENVIRONMENT?.trim().toLowerCase() === "production"
+    ? "production"
+    : "sandbox";
+}
+
 function getMeldApiUrl() {
-  const configuredUrl = process.env.MELD_API_BASE_URL?.trim() || "https://api.meld.io";
+  const environment = getMeldEnvironment();
+  const defaultUrl = environment === "sandbox" ? "https://api-sb.meld.io" : "https://api.meld.io";
+  const configuredUrl = process.env.MELD_API_BASE_URL?.trim() || defaultUrl;
   const apiUrl = new URL(configuredUrl);
+  const allowedHosts = environment === "sandbox"
+    ? ["api-sb.meld.io"]
+    : ["api.meld.io", "api-sb.meld.io"];
   if (
     apiUrl.protocol !== "https:" ||
-    !["api.meld.io", "api-sb.meld.io"].includes(apiUrl.hostname) ||
+    !allowedHosts.includes(apiUrl.hostname) ||
     apiUrl.pathname !== "/" ||
     apiUrl.search ||
     apiUrl.hash
   ) {
-    throw new Error("MELD_API_BASE_URL must be the official Meld production or sandbox API URL.");
+    throw new Error(`MELD_API_BASE_URL must be the official Meld ${environment} API URL.`);
   }
   return apiUrl;
 }

@@ -20,6 +20,7 @@ import QRCode from "qrcode";
 
 interface CustomDepositModalProps {
   userWalletAddress: string;
+  userProfileId: string;
   onClose: () => void;
 }
 
@@ -38,6 +39,7 @@ function getStoredDepositView(): DepositView {
 
 export default function CustomDepositModal({
   userWalletAddress,
+  userProfileId,
   onClose,
 }: CustomDepositModalProps) {
   const [view, setView] = useState<DepositView>(getStoredDepositView);
@@ -258,9 +260,16 @@ export default function CustomDepositModal({
         status: "pending",
         platform: "Meld",
       });
-      await open({ view: "OnRampProviders" });
+      const meldPublicKey =
+        process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY || "WmYp3418DnoZdpCcAFigqq";
+      const meldCheckoutUrl =
+        `https://meldcrypto.com/?publicKey=${meldPublicKey}` +
+        `&transactionType=buy&destinationCurrencyCode=USDC` +
+        `&walletAddress=${paymentWalletAddress}` +
+        `&externalCustomerId=${userProfileId}&environment=sandbox`;
+      window.location.assign(meldCheckoutUrl);
     } catch (error) {
-      console.error("Failed to open Reown on-ramp:", error);
+      console.error("Failed to open Meld on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");
     } finally {
       setIsLoggingPayment(false);

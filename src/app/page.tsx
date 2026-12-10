@@ -925,6 +925,7 @@ export default function Home() {
       {showDepositModal && (
         <CustomDepositModal
           userWalletAddress={activeWalletAddress ?? ""}
+          userProfileId={user.id}
           onClose={closeDepositModal}
         />
       )}
