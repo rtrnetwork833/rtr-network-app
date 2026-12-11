@@ -260,16 +260,12 @@ export default function CustomDepositModal({
         status: "pending",
         platform: "Meld",
       });
-      const meldPublicKey =
-        process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY || "WmYp3418DnoZdpCcAFigqq";
-      const meldCheckoutUrl =
-        `https://meldcrypto.com/?publicKey=${meldPublicKey}` +
-        `&transactionType=buy&destinationCurrencyCode=USDC` +
-        `&walletAddress=${paymentWalletAddress}` +
-        `&externalCustomerId=${userProfileId}&environment=sandbox`;
-      window.location.assign(meldCheckoutUrl);
+      // Launch the Reown AppKit on-ramp widget inline. Provider/environment
+      // selection (including Meld sandbox) is governed by the Reown project
+      // configuration tied to NEXT_PUBLIC_REOWN_PROJECT_ID.
+      await open({ view: "OnRampProviders" });
     } catch (error) {
-      console.error("Failed to open Meld on-ramp:", error);
+      console.error("Failed to open Reown on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");
     } finally {
       setIsLoggingPayment(false);
