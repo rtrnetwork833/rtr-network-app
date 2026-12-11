@@ -226,13 +226,15 @@ export default function CustomDepositModal({
   };
 
   const openMeldSandbox = (walletAddress: string) => {
-    const sandboxPublicKey =
-      process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY || "WmYp3418DnoZdpCcAFigqq";
+    const meldApiKey =
+      process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY ||
+      process.env.NEXT_PUBLIC_PUBLIC_KEY ||
+      "WmYp3418DnoZdpCcAFigqq";
     const targetUrl =
-      `https://sb.meldcrypto.com/?publicKey=${sandboxPublicKey}` +
-      `&transactionType=buy&destinationCurrencyCode=USDC` +
+      `https://meldcrypto.com/?apiKey=${meldApiKey}` +
       `&walletAddress=${walletAddress}` +
-      `&externalCustomerId=${userProfileId}&environment=sandbox`;
+      `&fiatCurrency=USD&cryptoCurrency=USDC` +
+      `&transactionType=BUY&paymentMethod=CREDIT_DEBIT_CARD`;
     window.open(targetUrl, "_blank", "noopener,noreferrer");
   };
 
