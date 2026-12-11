@@ -232,7 +232,7 @@ export default function CustomDepositModal({
       process.env.NEXT_PUBLIC_PUBLIC_KEY ||
       "WmYp3418DnoZdpCcAFigqq";
     const targetUrl =
-      `https://meldcrypto.com/?apiKey=${meldApiKey}` +
+      `https://sb.meldcrypto.com/?apiKey=${meldApiKey}` +
       `&walletAddress=${walletAddress}` +
       `&destinationCurrencyCode=USDC_BASE&sourceCurrencyCode=NGN&transactionType=BUY`;
     window.open(targetUrl, "_blank", "noopener,noreferrer");
