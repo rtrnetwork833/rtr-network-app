@@ -229,7 +229,7 @@ export default function CustomDepositModal({
     const sandboxPublicKey =
       process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY || "WmYp3418DnoZdpCcAFigqq";
     const targetUrl =
-      `https://meldcrypto.com/?publicKey=${sandboxPublicKey}` +
+      `https://sb.meldcrypto.com/?publicKey=${sandboxPublicKey}` +
       `&transactionType=buy&destinationCurrencyCode=USDC` +
       `&walletAddress=${walletAddress}` +
       `&externalCustomerId=${userProfileId}&environment=sandbox`;
