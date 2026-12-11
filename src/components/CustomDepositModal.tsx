@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAppKit, useAppKitAccount, useAppKitState } from "@reown/appkit/react";
 import { resolveProfileWalletAddress } from "@/lib/profile-wallet";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { createClient } from "@/lib/supabase/client";
 import {
   ArrowDownCircle,
   ArrowLeft,
@@ -233,8 +234,7 @@ export default function CustomDepositModal({
     const targetUrl =
       `https://meldcrypto.com/?apiKey=${meldApiKey}` +
       `&walletAddress=${walletAddress}` +
-      `&fiatCurrency=USD&cryptoCurrency=USDC` +
-      `&transactionType=BUY&paymentMethod=CREDIT_DEBIT_CARD`;
+      `&fiatCurrency=NGN&cryptoCurrency=USDC&network=base&transactionType=BUY`;
     window.open(targetUrl, "_blank", "noopener,noreferrer");
   };
 
@@ -273,10 +273,29 @@ export default function CustomDepositModal({
         status: "pending",
         platform: "Meld",
       });
-      // Launch the verified Meld Sandbox QA checkout in a new tab. Use the
-      // freshly resolved profileAddress (state updates are async, so
-      // paymentWalletAddress would still be stale/empty here).
-      openMeldSandbox(profileAddress || appKitAddress || userWalletAddress);
+      // Pull the authoritative wallet address straight from the user's
+      // Supabase profile row before building the checkout link.
+      let dbWalletAddress = "";
+      try {
+        const supabase = createClient();
+        const { data: authData } = await supabase.auth.getUser();
+        if (authData.user) {
+          const { data: profileRow } = await supabase
+            .from("profiles")
+            .select("wallet_address")
+            .eq("id", authData.user.id)
+            .maybeSingle();
+          dbWalletAddress =
+            typeof profileRow?.wallet_address === "string"
+              ? profileRow.wallet_address
+              : "";
+        }
+      } catch (dbError) {
+        console.error("Unable to read profile wallet for Meld checkout:", dbError);
+      }
+
+      // Launch the verified Meld Sandbox QA checkout in a new tab.
+      openMeldSandbox(dbWalletAddress || profileAddress || appKitAddress || userWalletAddress);
     } catch (error) {
       console.error("Failed to open Reown on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");
