@@ -234,7 +234,7 @@ export default function CustomDepositModal({
     const targetUrl =
       `https://meldcrypto.com/?apiKey=${meldApiKey}` +
       `&walletAddress=${walletAddress}` +
-      `&fiatCurrency=NGN&cryptoCurrency=USDC&network=base&transactionType=BUY`;
+      `&destinationCurrencyCode=USDC_BASE&sourceCurrencyCode=NGN&transactionType=BUY`;
     window.open(targetUrl, "_blank", "noopener,noreferrer");
   };
 
