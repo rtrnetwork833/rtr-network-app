@@ -273,8 +273,10 @@ export default function CustomDepositModal({
         status: "pending",
         platform: "Meld",
       });
-      // Launch the verified Meld Sandbox QA checkout in a new tab.
-      openMeldSandbox(paymentWalletAddress);
+      // Launch the verified Meld Sandbox QA checkout in a new tab. Use the
+      // freshly resolved profileAddress (state updates are async, so
+      // paymentWalletAddress would still be stale/empty here).
+      openMeldSandbox(profileAddress || appKitAddress || userWalletAddress);
     } catch (error) {
       console.error("Failed to open Reown on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");
