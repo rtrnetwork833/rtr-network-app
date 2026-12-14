@@ -6,31 +6,18 @@ interface MeldWidgetResponse {
   widgetUrl?: unknown;
 }
 
-function getMeldEnvironment() {
-  return process.env.MELD_ENVIRONMENT?.trim().toLowerCase() === "production"
-    ? "production"
-    : "sandbox";
-}
+// Unified Meld configuration — set these in Vercel environment variables.
+// MELD_BASE_URL defaults to Meld's sandbox API so test traffic never hits
+// the live network unless explicitly overridden.
+const MELD_BASE_URL = (
+  process.env.MELD_BASE_URL || "https://api-sb.meld.io"
+).replace(/\/+$/, "");
+const MELD_API_KEY =
+  process.env.MELD_API_KEY || process.env.MELD_SECRET_KEY;
+const MELD_PUBLIC_KEY =
+  process.env.MELD_PUBLIC_KEY || process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY;
 
-function getMeldApiUrl() {
-  const environment = getMeldEnvironment();
-  const defaultUrl = environment === "sandbox" ? "https://api-sb.meld.io" : "https://api.meld.io";
-  const configuredUrl = process.env.MELD_API_BASE_URL?.trim() || defaultUrl;
-  const apiUrl = new URL(configuredUrl);
-  const allowedHosts = environment === "sandbox"
-    ? ["api-sb.meld.io"]
-    : ["api.meld.io", "api-sb.meld.io"];
-  if (
-    apiUrl.protocol !== "https:" ||
-    !allowedHosts.includes(apiUrl.hostname) ||
-    apiUrl.pathname !== "/" ||
-    apiUrl.search ||
-    apiUrl.hash
-  ) {
-    throw new Error(`MELD_API_BASE_URL must be the official Meld ${environment} API URL.`);
-  }
-  return apiUrl;
-}
+const ALLOWED_MELD_API_HOSTS = new Set(["api.meld.io", "api-sb.meld.io"]);
 
 function isAllowedCheckoutHost(hostname: string) {
   const allowedHosts = new Set(["meldcrypto.com", "sb.meldcrypto.com"]);
@@ -58,18 +45,22 @@ export async function POST(request: Request) {
   }
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 
-  const secretKey = process.env.MELD_SECRET_KEY?.trim();
-  const publicKey = process.env.MELD_PUBLIC_KEY?.trim();
-  if (!secretKey || !publicKey) {
+  if (!MELD_API_KEY || !MELD_PUBLIC_KEY) {
     return NextResponse.json(
       { error: "Meld checkout is not configured. Please contact support." },
       { status: 503 },
     );
   }
 
-  let apiUrl: URL;
+  let apiBase: URL;
   try {
-    apiUrl = getMeldApiUrl();
+    apiBase = new URL(MELD_BASE_URL);
+    if (
+      apiBase.protocol !== "https:" ||
+      !ALLOWED_MELD_API_HOSTS.has(apiBase.hostname)
+    ) {
+      throw new Error("unsupported Meld API host");
+    }
   } catch (error) {
     console.error("Invalid Meld API configuration:", error);
     return NextResponse.json(
@@ -96,16 +87,16 @@ export async function POST(request: Request) {
 
   let providerResponse: Response;
   try {
-    providerResponse = await fetch(new URL("/crypto/session/widget/url", apiUrl), {
+    providerResponse = await fetch(`${apiBase.origin}/crypto/session/widget/url`, {
       method: "POST",
       headers: {
-        Authorization: `BASIC ${secretKey}`,
+        Authorization: `BASIC ${MELD_API_KEY}`,
         Accept: "application/json",
         "Content-Type": "application/json",
         "Meld-Version": "2026-02-03",
       },
       body: JSON.stringify({
-        publicKey,
+        publicKey: MELD_PUBLIC_KEY,
         sessionType: "SELL",
         prefill: {
           walletAddress: getAddress(profile.wallet_address),
