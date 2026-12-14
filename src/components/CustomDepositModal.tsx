@@ -226,16 +226,43 @@ export default function CustomDepositModal({
     }
   };
 
-  const openMeldSandbox = (walletAddress: string) => {
-    const meldApiKey =
-      process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY ||
-      process.env.NEXT_PUBLIC_PUBLIC_KEY ||
-      "WmYp3418DnoZdpCcAFigqq";
-    const targetUrl =
-      `https://sb.meldcrypto.com/?apiKey=${meldApiKey}` +
-      `&walletAddress=${walletAddress}` +
-      `&destinationCurrencyCode=USDC_BASE&sourceCurrencyCode=NGN&transactionType=BUY`;
-    window.open(targetUrl, "_blank", "noopener,noreferrer");
+  const openMeldSandbox = async (walletAddress: string) => {
+    try {
+      const response = await fetch("/api/checkout/offramp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress,
+          transactionType: "BUY",
+          destinationCurrencyCode: "USDC_BASE",
+          sourceCurrencyCode: "NGN",
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        url?: unknown;
+        sessionUrl?: unknown;
+        error?: unknown;
+      } | null;
+      const checkoutUrl =
+        typeof data?.url === "string"
+          ? data.url
+          : typeof data?.sessionUrl === "string"
+            ? data.sessionUrl
+            : null;
+      if (!response.ok || !checkoutUrl) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Unable to open the payment provider.",
+        );
+      }
+      window.open(checkoutUrl, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      console.error("Failed to open Meld checkout:", error);
+      setOnrampError(
+        error instanceof Error ? error.message : "Unable to open the on-ramp.",
+      );
+    }
   };
 
   const continueToOnramp = async () => {
@@ -294,8 +321,9 @@ export default function CustomDepositModal({
         console.error("Unable to read profile wallet for Meld checkout:", dbError);
       }
 
-      // Launch the verified Meld Sandbox QA checkout in a new tab.
-      openMeldSandbox(dbWalletAddress || profileAddress || appKitAddress || userWalletAddress);
+      // Launch the verified Meld Sandbox checkout in a new tab via the
+      // backend-minted session URL.
+      await openMeldSandbox(dbWalletAddress || profileAddress || appKitAddress || userWalletAddress);
     } catch (error) {
       console.error("Failed to open Reown on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");

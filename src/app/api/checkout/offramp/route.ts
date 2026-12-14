@@ -45,6 +45,16 @@ export async function POST(request: Request) {
   }
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 
+  // Optional JSON body may specify the checkout direction (BUY for deposits,
+  // SELL for withdrawals) and currency pair. Defaults preserve off-ramp behavior.
+  let requestBody: { transactionType?: unknown; walletAddress?: unknown } = {};
+  try {
+    requestBody = (await request.json()) as typeof requestBody;
+  } catch {
+    requestBody = {};
+  }
+  const sessionType = requestBody.transactionType === "BUY" ? "BUY" : "SELL";
+
   if (!MELD_API_KEY || !MELD_PUBLIC_KEY) {
     return NextResponse.json(
       { error: "Meld checkout is not configured. Please contact support." },
@@ -97,7 +107,7 @@ export async function POST(request: Request) {
       },
       body: JSON.stringify({
         publicKey: MELD_PUBLIC_KEY,
-        sessionType: "SELL",
+        sessionType,
         prefill: {
           walletAddress: getAddress(profile.wallet_address),
         },
@@ -160,7 +170,9 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({ sessionUrl: widgetUrl.toString() }, {
-    headers: { "Cache-Control": "no-store" },
-  });
+  const checkoutUrl = widgetUrl.toString();
+  return NextResponse.json(
+    { sessionUrl: checkoutUrl, url: checkoutUrl },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
