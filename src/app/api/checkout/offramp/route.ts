@@ -55,13 +55,6 @@ export async function POST(request: Request) {
   }
   const sessionType = requestBody.transactionType === "BUY" ? "BUY" : "SELL";
 
-  if (!MELD_API_KEY || !MELD_PUBLIC_KEY) {
-    return NextResponse.json(
-      { error: "Meld checkout is not configured. Please contact support." },
-      { status: 503 },
-    );
-  }
-
   let apiBase: URL;
   try {
     apiBase = new URL(MELD_BASE_URL);
