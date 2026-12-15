@@ -11,11 +11,13 @@ interface MeldWidgetResponse {
 // the live network unless explicitly overridden.
 const MELD_BASE_URL = (
   process.env.MELD_BASE_URL || "https://api-sb.meld.io"
-).replace(/\/+$/, "");
-const MELD_API_KEY =
-  process.env.MELD_API_KEY || process.env.MELD_SECRET_KEY;
-const MELD_PUBLIC_KEY =
-  process.env.MELD_PUBLIC_KEY || process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY;
+).trim().replace(/\/+$/, "");
+const MELD_API_KEY = (
+  process.env.MELD_API_KEY || process.env.MELD_SECRET_KEY || ""
+).trim();
+const MELD_PUBLIC_KEY = (
+  process.env.MELD_PUBLIC_KEY || process.env.NEXT_PUBLIC_MELD_PUBLIC_KEY || ""
+).trim();
 
 const ALLOWED_MELD_API_HOSTS = new Set(["api.meld.io", "api-sb.meld.io"]);
 
@@ -57,17 +59,21 @@ export async function POST(request: Request) {
 
   let apiBase: URL;
   try {
-    apiBase = new URL(MELD_BASE_URL);
+    apiBase = new URL(MELD_BASE_URL.trim());
     if (
       apiBase.protocol !== "https:" ||
       !ALLOWED_MELD_API_HOSTS.has(apiBase.hostname)
     ) {
-      throw new Error("unsupported Meld API host");
+      throw new Error(`unsupported Meld API host: ${apiBase.hostname}`);
     }
   } catch (error) {
-    console.error("Invalid Meld API configuration:", error);
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error("Invalid Meld API configuration:", reason);
     return NextResponse.json(
-      { error: "Meld checkout is not configured correctly." },
+      {
+        error: "Meld checkout is not configured correctly.",
+        configError: reason,
+      },
       { status: 500 },
     );
   }
