@@ -262,7 +262,12 @@ export default function CustomDepositModal({
             : "Unable to open the payment provider.") + providerDetail,
         );
       }
-      window.open(checkoutUrl, "_blank", "noopener,noreferrer");
+      // Popup blockers (mobile Safari/Chrome) can return null — fall back to
+      // a same-tab redirect so the checkout still opens.
+      const popup = window.open(checkoutUrl, "_blank", "noopener,noreferrer");
+      if (!popup) {
+        window.location.assign(checkoutUrl);
+      }
     } catch (error) {
       console.error("Failed to open Meld checkout:", error);
       setOnrampError(

@@ -20,6 +20,11 @@ const MELD_PUBLIC_KEY = (
 ).trim();
 
 const ALLOWED_MELD_API_HOSTS = new Set(["api.meld.io", "api-sb.meld.io"]);
+// Meld's widget-session endpoint path — override via MELD_WIDGET_PATH if your
+// Meld plan exposes it under /v1 (e.g. "/v1/crypto/session/widget/url").
+const MELD_WIDGET_PATH = (
+  process.env.MELD_WIDGET_PATH || "/crypto/session/widget/url"
+).trim();
 
 function isAllowedCheckoutHost(hostname: string) {
   const allowedHosts = new Set(["meldcrypto.com", "sb.meldcrypto.com"]);
@@ -66,6 +71,9 @@ export async function POST(request: Request) {
     ) {
       throw new Error(`unsupported Meld API host: ${apiBase.hostname}`);
     }
+    if (!MELD_WIDGET_PATH.startsWith("/")) {
+      throw new Error(`invalid MELD_WIDGET_PATH: ${MELD_WIDGET_PATH}`);
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     console.error("Invalid Meld API configuration:", reason);
@@ -96,7 +104,7 @@ export async function POST(request: Request) {
 
   let providerResponse: Response;
   try {
-    providerResponse = await fetch(`${apiBase.origin}/crypto/session/widget/url`, {
+    providerResponse = await fetch(`${apiBase.origin}${MELD_WIDGET_PATH}`, {
       method: "POST",
       headers: {
         Authorization: `BASIC ${MELD_API_KEY}`,
