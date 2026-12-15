@@ -119,9 +119,18 @@ export async function POST(request: Request) {
   }
 
   if (!providerResponse.ok) {
-    console.error("Meld checkout URL request was rejected:", providerResponse.status);
+    const providerErrorText = await providerResponse.text().catch(() => "");
+    console.error(
+      "Meld checkout URL request was rejected:",
+      providerResponse.status,
+      providerErrorText,
+    );
     return NextResponse.json(
-      { error: "The withdrawal provider could not create a checkout session." },
+      {
+        error: "The withdrawal provider could not create a checkout session.",
+        providerStatus: providerResponse.status,
+        providerError: providerErrorText.slice(0, 1000),
+      },
       { status: 502 },
     );
   }

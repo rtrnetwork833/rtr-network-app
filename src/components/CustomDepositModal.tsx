@@ -228,7 +228,7 @@ export default function CustomDepositModal({
 
   const openMeldSandbox = async (walletAddress: string) => {
     try {
-      const response = await fetch("/api/checkout/offramp", {
+      const response = await fetch("/api/checkout/onramp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -242,6 +242,8 @@ export default function CustomDepositModal({
         url?: unknown;
         sessionUrl?: unknown;
         error?: unknown;
+        providerStatus?: unknown;
+        providerError?: unknown;
       } | null;
       const checkoutUrl =
         typeof data?.url === "string"
@@ -250,10 +252,14 @@ export default function CustomDepositModal({
             ? data.sessionUrl
             : null;
       if (!response.ok || !checkoutUrl) {
+        const providerDetail =
+          typeof data?.providerStatus === "number"
+            ? ` [Meld ${data.providerStatus}: ${typeof data?.providerError === "string" ? data.providerError : "no details"}]`
+            : "";
         throw new Error(
-          typeof data?.error === "string"
+          (typeof data?.error === "string"
             ? data.error
-            : "Unable to open the payment provider.",
+            : "Unable to open the payment provider.") + providerDetail,
         );
       }
       window.open(checkoutUrl, "_blank", "noopener,noreferrer");
