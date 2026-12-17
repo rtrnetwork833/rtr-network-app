@@ -22,7 +22,7 @@ import {
   type Hash,
   type Address,
 } from "viem";
-import { base } from "wagmi/chains";
+import { arbitrum, base, bsc, mainnet, optimism, polygon } from "wagmi/chains";
 import { createProfileTransaction } from "@/lib/profile-transactions";
 import {
   AlertCircle,
@@ -55,6 +55,55 @@ interface WalletAsset {
   decimals: number;
   logoUri?: string;
   isNative: boolean;
+  chainId: number;
+}
+
+const SEND_CHAINS = [
+  { id: base.id, name: "Base", symbol: "ETH" },
+  { id: mainnet.id, name: "Ethereum", symbol: "ETH" },
+  { id: bsc.id, name: "BNB Chain", symbol: "BNB" },
+  { id: polygon.id, name: "Polygon", symbol: "POL" },
+  { id: arbitrum.id, name: "Arbitrum", symbol: "ETH" },
+  { id: optimism.id, name: "Optimism", symbol: "ETH" },
+] as const;
+
+const SOLANA_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+function isSolanaAddress(value: string) {
+  return SOLANA_ADDRESS_PATTERN.test(value.trim());
+}
+
+interface NativeBalanceInfo {
+  value: bigint;
+  decimals: number;
+  symbol: string;
+}
+
+// Per-chain native balance probe — rendered once per supported chain so the
+// asset list can include live multi-chain balances without hook loops.
+function ChainNativeProbe({
+  chainId,
+  address,
+  onResult,
+}: {
+  chainId: number;
+  address: Address;
+  onResult: (chainId: number, info: NativeBalanceInfo | null, failed: boolean) => void;
+}) {
+  const balance = useBalance({
+    address,
+    chainId,
+    query: { refetchInterval: 15_000, retry: 1 },
+  });
+  const { data, isPending, isError } = balance;
+  useEffect(() => {
+    onResult(
+      chainId,
+      data ? { value: data.value, decimals: data.decimals, symbol: data.symbol } : null,
+      isError,
+    );
+  }, [chainId, data, isError, onResult]);
+  return null;
 }
 
 const erc20Abi = [
@@ -127,6 +176,20 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     error?: string;
   } | null>(null);
   const [assetRefreshCount, setAssetRefreshCount] = useState(0);
+  const [nativeBalances, setNativeBalances] = useState<Record<number, NativeBalanceInfo | null>>({});
+  const [nativeProbeFailed, setNativeProbeFailed] = useState<Record<number, boolean>>({});
+
+  const handleNativeProbeResult = useMemo(
+    () => (chainId: number, info: NativeBalanceInfo | null, failed: boolean) => {
+      setNativeBalances((current) =>
+        current[chainId] === info ? current : { ...current, [chainId]: info },
+      );
+      setNativeProbeFailed((current) =>
+        current[chainId] === failed ? current : { ...current, [chainId]: failed },
+      );
+    },
+    [],
+  );
 
   const walletAddress = address ?? (appKitAddress && isAddress(appKitAddress) ? getAddress(appKitAddress) : undefined);
   const walletSessionConnected = Boolean((isConnected || isAppKitConnected) && walletAddress);
@@ -216,6 +279,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           decimals,
           logoUri: token.iconUrl || undefined,
           isNative,
+          chainId: base.id,
         });
       }
     }
@@ -249,9 +313,24 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     },
   });
 
+  // Multi-chain native assets (Ethereum, BNB Chain, Polygon, Arbitrum,
+  // Optimism) powered by the per-chain balance probes rendered below.
+  const otherChainNativeAssets = useMemo(() => {
+    return SEND_CHAINS.filter((chain) => chain.id !== base.id).map((chain) => ({
+      key: `eip155:${chain.id}:native`,
+      address: null,
+      symbol: chain.symbol,
+      name: `${chain.name} Native`,
+      decimals: nativeBalances[chain.id]?.decimals ?? 18,
+      isNative: true,
+      chainId: chain.id,
+      balance: nativeBalances[chain.id]?.value,
+    }));
+  }, [nativeBalances]);
+
   const liveAssets = useMemo(() => {
     let erc20Index = 0;
-    return assetCandidates.flatMap((token) => {
+    const baseAssets = assetCandidates.flatMap((token) => {
       const balance = token.isNative
         ? nativeBalance.data?.value
         : erc20Balances.data?.[erc20Index++]?.result;
@@ -259,11 +338,18 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         ? [{ ...token, balance }]
         : [];
     });
-  }, [assetCandidates, erc20Balances.data, nativeBalance.data?.value]);
+    const multiChainAssets = otherChainNativeAssets.filter(
+      (token): token is typeof token & { balance: bigint } =>
+        typeof token.balance === "bigint" && token.balance > BigInt(0),
+    );
+    return [...baseAssets, ...multiChainAssets];
+  }, [assetCandidates, erc20Balances.data, nativeBalance.data?.value, otherChainNativeAssets]);
   const selectedToken =
     liveAssets.find((token) => token.key === selectedTokenKey) ?? liveAssets[0];
   const amountValue = selectedToken ? parseTokenAmount(amount, selectedToken.decimals) : null;
   const destination = isAddress(destinationAddress) ? getAddress(destinationAddress) : undefined;
+  const destinationLooksSolana =
+    !destination && destinationAddress.trim().length > 0 && isSolanaAddress(destinationAddress);
   const tokenBalance = selectedToken?.balance;
   const balanceKnown = Boolean(selectedToken && typeof tokenBalance === "bigint");
   const wagmiSessionMatches =
@@ -288,12 +374,14 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     !insufficientBalance &&
     (selectedToken.isNative || selectedToken.address),
   );
+  const sendChainId = selectedToken?.chainId ?? base.id;
+  const sendChainName = SEND_CHAINS.find((chain) => chain.id === sendChainId)?.name ?? "this network";
   const estimateReady = Boolean(
     screen === "review" &&
     validForm &&
     walletSessionConnected &&
     wagmiSessionMatches &&
-    chainId === base.id,
+    chainId === sendChainId,
   );
 
   const transferData =
@@ -309,11 +397,11 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     to: selectedToken?.isNative ? destination : selectedToken?.address,
     value: selectedToken?.isNative ? amountValue ?? undefined : undefined,
     data: selectedToken && !selectedToken.isNative ? transferData : undefined,
-    chainId: base.id,
+    chainId: sendChainId,
     query: { enabled: estimateReady, retry: false },
   });
   const gasPrice = useGasPrice({
-    chainId: base.id,
+    chainId: sendChainId,
     query: { enabled: estimateReady, retry: false },
   });
   const estimatedFee =
@@ -411,8 +499,8 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         await open();
         return;
       }
-      if (chainId !== base.id) {
-        setSendError("Switch your connected wallet to Base before sending.");
+      if (chainId !== sendChainId) {
+        setSendError(`Switch your connected wallet to ${sendChainName} before sending.`);
         return;
       }
       if (gasEstimate.data === undefined || gasPrice.data === undefined) {
@@ -436,7 +524,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         hash = await sendTransactionAsync({
           to: destination,
           value: amountValue,
-          chainId: base.id,
+          chainId: sendChainId,
         });
       } else {
         if (!selectedToken.address) throw new Error("The selected token contract is unavailable.");
@@ -445,7 +533,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           abi: erc20Abi,
           functionName: "transfer",
           args: [destination, amountValue],
-          chainId: base.id,
+          chainId: sendChainId,
         });
       }
 
@@ -471,12 +559,22 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         role="dialog"
       >
         <button
-          aria-label="Close Send Crypto"
-          className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-400 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-          onClick={onClose}
+          aria-label={
+            screen === "methods" || screen === "success"
+              ? "Close Send Crypto"
+              : screen === "review"
+                ? "Back to on-chain send"
+                : "Back to select method"
+          }
+          className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+          onClick={() => {
+            if (screen === "methods" || screen === "success") onClose();
+            else if (screen === "review") setScreen("onchain");
+            else returnToMethods();
+          }}
           type="button"
         >
-          <X aria-hidden="true" size={19} />
+          <ArrowLeft aria-hidden="true" size={19} />
         </button>
 
         <div className="send-modal-view" key={screen}>
@@ -559,15 +657,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           )}
 
           {(screen === "internal" || screen === "onchain") && (
-            <div className="mb-7 flex items-start gap-3 pr-12">
-              <button
-                aria-label="Back to select method"
-                className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-                onClick={returnToMethods}
-                type="button"
-              >
-                <ArrowLeft aria-hidden="true" size={19} />
-              </button>
+            <div className="mb-7 pr-12">
               <h2 className="pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
                 {screen === "internal" ? "Send to RTR users" : "On-Chain Send"}
               </h2>
@@ -734,15 +824,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
 
           {screen === "review" && (
             <>
-              <div className="mb-6 flex items-start gap-3 pr-12">
-                <button
-                  aria-label="Back to on-chain send"
-                  className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-                  onClick={() => setScreen("onchain")}
-                  type="button"
-                >
-                  <ArrowLeft aria-hidden="true" size={19} />
-                </button>
+              <div className="mb-6 pr-12">
                 <h2 className="pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
                   Review transfer
                 </h2>

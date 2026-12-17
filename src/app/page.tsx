@@ -43,6 +43,7 @@ import { useBalance, useReadContract } from 'wagmi';
 import { formatUnits, getAddress, isAddress, type Address } from 'viem';
 import { base } from 'wagmi/chains';
 import { saveProfileWalletAddress } from "@/lib/wallet-profile";
+import { resolveProfileSolanaAddress } from "@/lib/profile-wallet";
 import { useAppKit, useAppKitAccount } from '@reown/appkit/react';
 import CustomSendModal from '@/components/CustomSendModal';
 import CustomSwapModal from '@/components/CustomSwapModal';
@@ -1331,10 +1332,30 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
   const [showSendModal, setShowSendModal] = useState(false);
   const [showActivityLedger, setShowActivityLedger] = useState(false);
   const [showWalletError, setShowWalletError] = useState(false);
+  const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
+  const [copiedWallet, setCopiedWallet] = useState<"evm" | "solana" | null>(null);
 
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    resolveProfileSolanaAddress()
+      .then((address) => { if (active) setSolanaAddress(address); })
+      .catch(() => { if (active) setSolanaAddress(null); });
+    return () => { active = false; };
+  }, []);
+
+  const copyWalletAddress = async (kind: "evm" | "solana", value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedWallet(kind);
+      window.setTimeout(() => setCopiedWallet((current) => (current === kind ? null : current)), 1600);
+    } catch {
+      setCopiedWallet(null);
+    }
+  };
 
   const portfolioAddress = activeWalletAddress ?? undefined;
   const nativeBalance = useBalance({ address: portfolioAddress });
@@ -1427,11 +1448,45 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
           <span className="text-sm font-extrabold text-blue-400 tracking-wide uppercase">USD</span>
         </div>
 
-        <div className="mt-5 pt-3 border-t border-slate-800/40 text-[11px] text-slate-400 font-mono flex justify-between items-center w-full">
-          <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">Node Wallet</span>
-          <span className={`tracking-wider text-xs ${portfolioAddress ? "text-slate-400" : walletProfileLoading ? "text-blue-400 animate-pulse" : "text-slate-600"}`}>
-            {walletProfileLoading ? "Loading profile wallet..." : portfolioAddress ? `${portfolioAddress.slice(0, 6)}...${portfolioAddress.slice(-4)}` : "No Wallet Linked"}
-          </span>
+        <div className="mt-5 pt-3 border-t border-slate-800/40 text-[11px] text-slate-400 font-mono space-y-2 w-full">
+          <div className="flex justify-between items-center gap-3">
+            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">Node Wallet · EVM</span>
+            {portfolioAddress ? (
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="tracking-wider text-xs text-slate-400 truncate">{`${portfolioAddress.slice(0, 6)}...${portfolioAddress.slice(-4)}`}</span>
+                <button
+                  type="button"
+                  aria-label="Copy EVM wallet address"
+                  onClick={() => void copyWalletAddress("evm", portfolioAddress)}
+                  className="shrink-0 text-blue-400 hover:text-blue-300 transition-colors"
+                >
+                  {copiedWallet === "evm" ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+              </span>
+            ) : (
+              <span className={`tracking-wider text-xs ${walletProfileLoading ? "text-blue-400 animate-pulse" : "text-slate-600"}`}>
+                {walletProfileLoading ? "Loading..." : "No Wallet Linked"}
+              </span>
+            )}
+          </div>
+          <div className="flex justify-between items-center gap-3">
+            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">Node Wallet · Solana</span>
+            {solanaAddress ? (
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="tracking-wider text-xs text-slate-400 truncate">{`${solanaAddress.slice(0, 4)}...${solanaAddress.slice(-4)}`}</span>
+                <button
+                  type="button"
+                  aria-label="Copy Solana wallet address"
+                  onClick={() => void copyWalletAddress("solana", solanaAddress)}
+                  className="shrink-0 text-blue-400 hover:text-blue-300 transition-colors"
+                >
+                  {copiedWallet === "solana" ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+              </span>
+            ) : (
+              <span className="tracking-wider text-xs text-slate-600">Not linked</span>
+            )}
+          </div>
         </div>
       </div>
 

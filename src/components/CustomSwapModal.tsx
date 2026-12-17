@@ -1,29 +1,33 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   formatUnits,
   getAddress,
   isAddress,
   parseUnits,
+  zeroAddress,
   type Address,
+  type Hash,
 } from "viem";
 import {
   useAccount,
   useBalance,
   useReadContract,
+  useSendTransaction,
+  useSwitchChain,
+  useWriteContract,
 } from "wagmi";
 import {
   ArrowDownUp,
+  ArrowLeft,
   ChevronDown,
   LoaderCircle,
   Search,
-  X,
+  ShieldCheck,
 } from "lucide-react";
-import { SwapController, type SwapControllerState } from "@reown/appkit-controllers";
-import { useAppKit, useAppKitAccount } from "@reown/appkit/react";
-import { base } from "wagmi/chains";
-import CustomActivityLedger from "@/components/CustomActivityLedger";
+import { useAppKitAccount } from "@reown/appkit/react";
+import { arbitrum, base, bsc, mainnet, optimism, polygon } from "wagmi/chains";
 import { createProfileTransaction } from "@/lib/profile-transactions";
 
 interface CustomSwapModalProps {
@@ -31,101 +35,196 @@ interface CustomSwapModalProps {
   onClose: () => void;
 }
 
-type AppKitToken = NonNullable<SwapControllerState["tokens"]>[number];
-type ModalView = "convert" | "confirm" | "history";
-type TokenSide = "spend" | "receive";
-const nativeTokenAddress = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-const erc20BalanceAbi = [{
-  name: "balanceOf",
-  type: "function",
-  stateMutability: "view",
-  inputs: [{ name: "account", type: "address" }],
-  outputs: [{ name: "", type: "uint256" }],
-}] as const;
+interface LifiToken {
+  address: string;
+  chainId: number;
+  symbol: string;
+  decimals: number;
+  name: string;
+  logoURI?: string;
+  priceUSD?: string;
+}
 
-function formatBalance(value?: string) {
+interface LifiQuoteResponse {
+  id?: string;
+  estimate?: {
+    toAmount?: string;
+    toAmountMin?: string;
+    approvalAddress?: string;
+    executionDuration?: number;
+    feeCosts?: Array<{ name?: string; amountUSD?: string }>;
+  };
+  action?: {
+    fromToken?: LifiToken;
+    toToken?: LifiToken;
+    fromAmount?: string;
+    slippage?: number;
+  };
+  transactionRequest?: {
+    to?: string;
+    data?: string;
+    value?: string;
+    gasLimit?: string;
+    chainId?: number;
+  };
+}
+
+type ModalView = "convert" | "history";
+type TokenSide = "spend" | "receive";
+
+const SUPPORTED_CHAINS = [
+  { id: base.id, name: "Base", wagmi: base },
+  { id: mainnet.id, name: "Ethereum", wagmi: mainnet },
+  { id: bsc.id, name: "BNB Chain", wagmi: bsc },
+  { id: polygon.id, name: "Polygon", wagmi: polygon },
+  { id: arbitrum.id, name: "Arbitrum", wagmi: arbitrum },
+  { id: optimism.id, name: "Optimism", wagmi: optimism },
+] as const;
+
+const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const ERC20_ABI = [
+  {
+    name: "allowance",
+    type: "function",
+    stateMutability: "view",
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "spender", type: "address" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    name: "approve",
+    type: "function",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "spender", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+] as const;
+
+function isNativeToken(address?: string) {
+  if (!address) return false;
+  const lower = address.toLowerCase();
+  return lower === zeroAddress || lower === NATIVE_ADDRESS;
+}
+
+function toLifiTokenAddress(token: LifiToken) {
+  return isNativeToken(token.address) ? NATIVE_ADDRESS : token.address;
+}
+
+function formatTokenAmount(value?: string, decimals = 6) {
   if (!value) return "0.00";
   const numeric = Number(value);
-  return Number.isFinite(numeric)
-    ? numeric.toLocaleString(undefined, { maximumFractionDigits: 6 })
-    : "0.00";
+  if (!Number.isFinite(numeric) || numeric === 0) return "0.00";
+  return numeric.toLocaleString(undefined, { maximumFractionDigits: decimals });
 }
 
-function getTokenAddress(token?: AppKitToken): Address | undefined {
-  if (!token) return undefined;
-  const address = token.address.split(":").at(-1);
-  if (!address || !isAddress(address) || address.toLowerCase() === nativeTokenAddress) return undefined;
-  return getAddress(address);
-}
-
-function TokenIcon({ token }: { token: AppKitToken }) {
+function TokenIcon({ token }: { token?: LifiToken }) {
+  if (!token) {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#0d1527] text-xs font-bold text-slate-500">
+        ?
+      </span>
+    );
+  }
   return (
     <span
       aria-label={`${token.symbol} logo`}
       className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527] text-xs font-bold text-white"
       role="img"
-      style={token.logoUri ? { backgroundImage: `url("${token.logoUri}")`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}
+      style={
+        token.logoURI
+          ? {
+              backgroundImage: `url("${token.logoURI}")`,
+              backgroundPosition: "center",
+              backgroundSize: "cover",
+            }
+          : undefined
+      }
     >
-      {token.logoUri ? <span className="sr-only">{token.symbol}</span> : token.symbol.slice(0, 1)}
+      {token.logoURI ? <span className="sr-only">{token.symbol}</span> : token.symbol.slice(0, 1)}
     </span>
   );
 }
 
 export default function CustomSwapModal({ activeWalletAddress, onClose }: CustomSwapModalProps) {
   const [view, setView] = useState<ModalView>("convert");
+  const [selectedChainId, setSelectedChainId] = useState<number>(base.id);
   const [selectorSide, setSelectorSide] = useState<TokenSide | null>(null);
   const [search, setSearch] = useState("");
-  const [fromToken, setFromToken] = useState<AppKitToken>();
-  const [toToken, setToToken] = useState<AppKitToken>();
-  const [fromAmount, setFromAmount] = useState("");
-  const [controllerState, setControllerState] = useState<SwapControllerState>(() => ({
-    ...SwapController.state,
-  }));
+  const [tokensByChain, setTokensByChain] = useState<Record<number, LifiToken[]>>({});
+  const [tokensLoading, setTokensLoading] = useState(true);
   const [tokenLoadError, setTokenLoadError] = useState("");
-  const [openingSwap, setOpeningSwap] = useState(false);
-  const [preparingPreview, setPreparingPreview] = useState(false);
-  const [previewError, setPreviewError] = useState("");
 
-  const { open } = useAppKit();
-  const { address: connectedAddress, isConnected } = useAppKitAccount();
-  const { address: wagmiAddress } = useAccount();
+  const [fromToken, setFromToken] = useState<LifiToken>();
+  const [toToken, setToToken] = useState<LifiToken>();
+  const [fromAmount, setFromAmount] = useState("");
 
+  const [quote, setQuote] = useState<LifiQuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
+  const [executingSwap, setExecutingSwap] = useState(false);
+  const [executionStep, setExecutionStep] = useState("");
+  const [txHash, setTxHash] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  const { address: connectedAddress } = useAppKitAccount();
+  const { address: wagmiAddress, chainId: walletChainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
+  const { sendTransactionAsync } = useSendTransaction();
+  const { writeContractAsync } = useWriteContract();
+
+  const balanceAddress =
+    activeWalletAddress ??
+    wagmiAddress ??
+    (connectedAddress && isAddress(connectedAddress) ? getAddress(connectedAddress) : undefined);
+
+  const quoteRequestId = useRef(0);
+
+  // Load token lists for all supported chains once via the LI.FI proxy.
   useEffect(() => {
     let active = true;
-    const unsubscribe = SwapController.subscribe((state) => {
-      if (active) {
-        setControllerState({
-          ...state,
-          tokens: state.tokens ? [...state.tokens] : undefined,
-          myTokensWithBalance: state.myTokensWithBalance ? [...state.myTokensWithBalance] : undefined,
-        });
-      }
-    });
-
-    const loadSwapAssets = async () => {
+    const loadTokens = async () => {
+      setTokensLoading(true);
       setTokenLoadError("");
       try {
-        await SwapController.getTokenList();
-        if (
-          isConnected &&
-          connectedAddress &&
-          activeWalletAddress &&
-          connectedAddress.toLowerCase() === activeWalletAddress.toLowerCase()
-        ) {
-          await SwapController.getMyTokensWithBalance();
+        const chainIds = SUPPORTED_CHAINS.map((c) => c.id).join(",");
+        const response = await fetch(`/api/swap?chains=${chainIds}`);
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(
+            typeof data?.error === "string" ? data.error : "Unable to load multi-chain tokens.",
+          );
+        }
+        if (active && data?.tokens && typeof data.tokens === "object") {
+          const parsed: Record<number, LifiToken[]> = {};
+          for (const chain of SUPPORTED_CHAINS) {
+            const list = Array.isArray(data.tokens[String(chain.id)])
+              ? (data.tokens[String(chain.id)] as LifiToken[])
+              : [];
+            parsed[chain.id] = list.filter(
+              (token) => token && typeof token.address === "string" && typeof token.symbol === "string",
+            );
+          }
+          setTokensByChain(parsed);
         }
       } catch (error) {
-        console.error("Unable to load Reown swap assets:", error);
-        if (active) setTokenLoadError("Unable to load assets from Reown AppKit. Please try again.");
+        console.error("Failed to fetch LI.FI tokens:", error);
+        if (active) {
+          setTokenLoadError("Unable to load multi-chain assets. Please check your connection and retry.");
+        }
+      } finally {
+        if (active) setTokensLoading(false);
       }
     };
-
-    void loadSwapAssets();
+    void loadTokens();
     return () => {
       active = false;
-      unsubscribe();
     };
-  }, [activeWalletAddress, connectedAddress, isConnected]);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -133,588 +232,612 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
       if (selectorSide) setSelectorSide(null);
       else onClose();
     };
-
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose, selectorSide]);
 
-  const tokens = useMemo(() => {
-    const availableTokens = [
-      ...(controllerState.tokens ?? []),
-      ...(controllerState.myTokensWithBalance ?? []),
-    ];
-    const uniqueTokens = new Map<string, AppKitToken>();
-    for (const token of availableTokens) {
-      if (!token?.address || !token.symbol) continue;
-      const key = token.address.toLowerCase();
-      const current = uniqueTokens.get(key);
-      if (!current || (Number(current.quantity?.numeric ?? 0) === 0 && Number(token.quantity?.numeric ?? 0) > 0)) {
-        uniqueTokens.set(key, token);
-      }
+  const chainTokens = useMemo(
+    () => tokensByChain[selectedChainId] ?? [],
+    [tokensByChain, selectedChainId],
+  );
+
+  const selectedFromToken = useMemo(() => {
+    if (fromToken && fromToken.chainId === selectedChainId) return fromToken;
+    return (
+      chainTokens.find((t) => isNativeToken(t.address)) ??
+      chainTokens.find((t) => t.symbol === "USDC") ??
+      chainTokens[0]
+    );
+  }, [chainTokens, fromToken, selectedChainId]);
+
+  const selectedToToken = useMemo(() => {
+    if (
+      toToken &&
+      toToken.chainId === selectedChainId &&
+      toToken.address.toLowerCase() !== selectedFromToken?.address.toLowerCase()
+    ) {
+      return toToken;
     }
+    return (
+      chainTokens.find(
+        (t) =>
+          t.symbol === "USDC" &&
+          t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
+      ) ??
+      chainTokens.find(
+        (t) =>
+          t.symbol === "USDT" &&
+          t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
+      ) ??
+      chainTokens.find(
+        (t) => t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
+      )
+    );
+  }, [chainTokens, toToken, selectedChainId, selectedFromToken]);
 
-    return [...uniqueTokens.values()].sort((first, second) => {
-      const firstHasBalance = Number(first.quantity?.numeric ?? 0) > 0;
-      const secondHasBalance = Number(second.quantity?.numeric ?? 0) > 0;
-      if (firstHasBalance !== secondHasBalance) return firstHasBalance ? -1 : 1;
-      return first.symbol.localeCompare(second.symbol);
-    });
-  }, [controllerState.myTokensWithBalance, controllerState.tokens]);
+  const fromAmountNumber = Number(fromAmount);
+  const amountIsValid =
+    Number.isFinite(fromAmountNumber) && fromAmountNumber > 0 && Boolean(selectedFromToken);
 
-  const selectedFromToken = fromToken
-    ? tokens.find((token) => token.address === fromToken.address) ?? fromToken
-    : tokens.find((token) => token.symbol === controllerState.networkTokenSymbol)
-      ?? tokens.find((token) => token.symbol === "ETH")
-      ?? tokens.find((token) => token.symbol === "WETH")
-      ?? tokens[0];
-  const selectedToToken = toToken
-    ? tokens.find((token) => token.address === toToken.address) ?? toToken
-    : tokens.find((token) => token.symbol === "RTR" && token.address !== selectedFromToken?.address)
-      ?? tokens.find((token) => token.symbol === "USDC" && token.address !== selectedFromToken?.address)
-      ?? tokens.find((token) => token.address !== selectedFromToken?.address);
+  const fromAmountRaw = useMemo(() => {
+    if (!amountIsValid || !selectedFromToken) return null;
+    try {
+      return parseUnits(fromAmount, selectedFromToken.decimals).toString();
+    } catch {
+      return null;
+    }
+  }, [amountIsValid, fromAmount, selectedFromToken]);
 
-  const balanceAddress = activeWalletAddress ?? wagmiAddress
-    ?? (connectedAddress && isAddress(connectedAddress) ? getAddress(connectedAddress) : undefined);
-  const selectedFromIsNative = Boolean(selectedFromToken && (
-    selectedFromToken.address.toLowerCase().endsWith(nativeTokenAddress)
-    || selectedFromToken.symbol === controllerState.networkTokenSymbol
-  ));
-  const selectedToIsNative = Boolean(selectedToToken && (
-    selectedToToken.address.toLowerCase().endsWith(nativeTokenAddress)
-    || selectedToToken.symbol === controllerState.networkTokenSymbol
-  ));
-  const selectedFromAddress = getTokenAddress(selectedFromToken);
-  const selectedToAddress = getTokenAddress(selectedToToken);
   const fromNativeBalance = useBalance({
     address: balanceAddress,
-    chainId: base.id,
-    query: {
-      enabled: Boolean(balanceAddress && selectedFromToken && selectedFromIsNative),
-      refetchInterval: 12_000,
-    },
-  });
-  const toNativeBalance = useBalance({
-    address: balanceAddress,
-    chainId: base.id,
-    query: {
-      enabled: Boolean(balanceAddress && selectedToToken && selectedToIsNative),
-      refetchInterval: 12_000,
-    },
-  });
-  const fromTokenBalance = useReadContract({
-    address: selectedFromAddress,
-    abi: erc20BalanceAbi,
-    functionName: "balanceOf",
-    args: balanceAddress ? [balanceAddress] : undefined,
-    chainId: base.id,
-    query: {
-      enabled: Boolean(balanceAddress && selectedFromAddress && !selectedFromIsNative),
-      refetchInterval: 12_000,
-    },
-  });
-  const toTokenBalance = useReadContract({
-    address: selectedToAddress,
-    abi: erc20BalanceAbi,
-    functionName: "balanceOf",
-    args: balanceAddress ? [balanceAddress] : undefined,
-    chainId: base.id,
-    query: {
-      enabled: Boolean(balanceAddress && selectedToAddress && !selectedToIsNative),
-      refetchInterval: 12_000,
-    },
+    chainId: selectedChainId,
+    query: { enabled: Boolean(balanceAddress && selectedFromToken && isNativeToken(selectedFromToken.address)), refetchInterval: 15_000 },
   });
 
-  const filteredTokens = useMemo(() => {
-    const normalized = search.trim().toLowerCase();
-    if (!normalized) return tokens;
-    return tokens.filter((token) =>
-      token.symbol.toLowerCase().includes(normalized)
-      || token.name.toLowerCase().includes(normalized)
-      || token.address.toLowerCase().includes(normalized),
-    );
-  }, [search, tokens]);
+  const fromTokenAddress =
+    selectedFromToken && !isNativeToken(selectedFromToken.address) && isAddress(selectedFromToken.address)
+      ? getAddress(selectedFromToken.address)
+      : undefined;
 
-  const fromBalanceValue = selectedFromIsNative
+  const fromErc20Balance = useReadContract({
+    address: fromTokenAddress,
+    abi: [
+      {
+        name: "balanceOf",
+        type: "function",
+        stateMutability: "view",
+        inputs: [{ name: "account", type: "address" }],
+        outputs: [{ name: "", type: "uint256" }],
+      },
+    ],
+    functionName: "balanceOf",
+    args: balanceAddress ? [balanceAddress] : undefined,
+    chainId: selectedChainId,
+    query: { enabled: Boolean(balanceAddress && fromTokenAddress), refetchInterval: 15_000 },
+  });
+
+  const fromBalanceRaw = isNativeToken(selectedFromToken?.address)
+    ? fromNativeBalance.data?.value
+    : typeof fromErc20Balance.data === "bigint"
+      ? fromErc20Balance.data
+      : undefined;
+
+  const fromBalanceFormatted = isNativeToken(selectedFromToken?.address)
     ? fromNativeBalance.data
       ? formatUnits(fromNativeBalance.data.value, fromNativeBalance.data.decimals)
       : undefined
-    : typeof fromTokenBalance.data === "bigint" && selectedFromToken
-      ? formatUnits(fromTokenBalance.data, selectedFromToken.decimals)
+    : typeof fromErc20Balance.data === "bigint" && selectedFromToken
+      ? formatUnits(fromErc20Balance.data, selectedFromToken.decimals)
       : undefined;
-  const toBalanceValue = selectedToIsNative
-    ? toNativeBalance.data
-      ? formatUnits(toNativeBalance.data.value, toNativeBalance.data.decimals)
-      : undefined
-    : typeof toTokenBalance.data === "bigint" && selectedToToken
-      ? formatUnits(toTokenBalance.data, selectedToToken.decimals)
-      : undefined;
-  const fromBalanceRaw = selectedFromIsNative
-    ? fromNativeBalance.data?.value
-    : typeof fromTokenBalance.data === "bigint"
-      ? fromTokenBalance.data
-      : undefined;
-  const fromBalancePending = Boolean(balanceAddress) && (selectedFromIsNative
-    ? fromNativeBalance.isPending
-    : fromTokenBalance.isPending);
-  let fromAmountRaw: bigint | undefined;
-  let amountPrecisionError = false;
-  if (selectedFromToken && fromAmount) {
-    try {
-      fromAmountRaw = parseUnits(fromAmount, selectedFromToken.decimals);
-    } catch {
-      amountPrecisionError = true;
+
+  const insufficientBalance =
+    amountIsValid &&
+    fromAmountRaw !== null &&
+    fromBalanceRaw !== undefined &&
+    BigInt(fromAmountRaw) > fromBalanceRaw;
+
+  // Debounced LI.FI quote request through the server proxy.
+  useEffect(() => {
+    if (!amountIsValid || !fromAmountRaw || !selectedFromToken || !selectedToToken || !balanceAddress) {
+      setQuote(null);
+      setQuoteError("");
+      setQuoteLoading(false);
+      return;
     }
-  }
-  const insufficientBalance = Boolean(
-    fromAmountRaw !== undefined
-    && fromBalanceRaw !== undefined
-    && fromAmountRaw > fromBalanceRaw,
-  );
-  const amountValidationError = insufficientBalance
-    ? "Insufficient balance"
-    : amountPrecisionError
-      ? "Error: Amount exceeds the supported token precision."
-      : fromAmount && !fromBalancePending && fromBalanceRaw === undefined
-        ? "Error: Unable to verify the live balance. Please try again."
-        : "";
-  const toBalancePending = Boolean(balanceAddress) && (selectedToIsNative
-    ? toNativeBalance.isPending
-    : toTokenBalance.isPending);
-  const displayBalance = (value: string | undefined, pending: boolean) => {
-    if (!balanceAddress) return "—";
-    if (pending) return "Loading...";
-    if (value === undefined) return "Unavailable";
-    const numeric = Number(value);
-    return Number.isFinite(numeric)
-      ? numeric.toLocaleString(undefined, { maximumFractionDigits: 6 })
-      : "0.00";
-  };
-  const balanceForToken = (token: AppKitToken) => {
-    const balance = controllerState.myTokensWithBalance?.find(
-      (candidate) => candidate.address.toLowerCase() === token.address.toLowerCase(),
+    if (insufficientBalance) {
+      setQuote(null);
+      setQuoteError("Insufficient balance for this swap.");
+      setQuoteLoading(false);
+      return;
+    }
+
+    const requestId = ++quoteRequestId.current;
+    setQuoteLoading(true);
+    setQuoteError("");
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          action: "quote",
+          fromChain: String(selectedChainId),
+          toChain: String(selectedChainId),
+          fromToken: toLifiTokenAddress(selectedFromToken),
+          toToken: toLifiTokenAddress(selectedToToken),
+          fromAmount: fromAmountRaw,
+          fromAddress: balanceAddress,
+        });
+        const response = await fetch(`/api/swap?${params.toString()}`);
+        const data = (await response.json().catch(() => null)) as
+          | (LifiQuoteResponse & { error?: string; providerStatus?: number; providerError?: string })
+          | null;
+        if (requestId !== quoteRequestId.current) return;
+        if (!response.ok || !data || typeof data !== "object") {
+          const detail =
+            typeof data?.providerStatus === "number"
+              ? ` [Meld-style provider ${data.providerStatus}]`
+              : "";
+          throw new Error(
+            (typeof data?.error === "string" ? data.error : "Unable to fetch a swap quote.") + detail,
+          );
+        }
+        setQuote(data);
+      } catch (error) {
+        if (requestId !== quoteRequestId.current) return;
+        setQuote(null);
+        setQuoteError(error instanceof Error ? error.message : "Unable to fetch a swap quote.");
+      } finally {
+        if (requestId === quoteRequestId.current) setQuoteLoading(false);
+      }
+    }, 700);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    amountIsValid,
+    fromAmountRaw,
+    selectedFromToken,
+    selectedToToken,
+    selectedChainId,
+    balanceAddress,
+    insufficientBalance,
+  ]);
+
+  const estimatedToAmount = quote?.estimate?.toAmount
+    ? Number(formatUnits(BigInt(quote.estimate.toAmount), selectedToToken?.decimals ?? 18))
+    : undefined;
+  const approvalAddress = quote?.estimate?.approvalAddress;
+
+  const approvalNeeded = useMemo(() => {
+    if (!approvalAddress || !fromTokenAddress || isNativeToken(selectedFromToken?.address)) return false;
+    return isAddress(approvalAddress);
+  }, [approvalAddress, fromTokenAddress, selectedFromToken]);
+
+  const allowanceRead = useReadContract({
+    address: fromTokenAddress,
+    abi: ERC20_ABI,
+    functionName: "allowance",
+    args: balanceAddress && approvalAddress && isAddress(approvalAddress)
+      ? [balanceAddress, getAddress(approvalAddress)]
+      : undefined,
+    chainId: selectedChainId,
+    query: { enabled: approvalNeeded, refetchInterval: 15_000 },
+  });
+
+  const allowanceRaw = typeof allowanceRead.data === "bigint" ? allowanceRead.data : undefined;
+  const needsApproval =
+    approvalNeeded &&
+    fromAmountRaw !== null &&
+    (allowanceRaw === undefined || allowanceRaw < BigInt(fromAmountRaw));
+
+  const filteredTokens = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const list = selectorSide === "spend" ? chainTokens : chainTokens;
+    if (!query) return list;
+    return list.filter(
+      (token) =>
+        token.symbol.toLowerCase().includes(query) ||
+        token.name.toLowerCase().includes(query) ||
+        token.address.toLowerCase().includes(query),
     );
-    return balance ? formatBalance(balance.quantity.numeric) : "—";
-  };
+  }, [chainTokens, search, selectorSide]);
 
-  const selectToken = (token: AppKitToken) => {
-    if (selectorSide === "spend") {
-      if (token.address.toLowerCase() === selectedToToken?.address.toLowerCase()) {
-        setToToken(selectedFromToken);
-      }
+  const selectToken = (side: TokenSide, token: LifiToken) => {
+    if (side === "spend") {
       setFromToken(token);
+      if (toToken && toToken.address.toLowerCase() === token.address.toLowerCase()) setToToken(undefined);
     } else {
-      if (token.address.toLowerCase() === selectedFromToken?.address.toLowerCase()) {
-        setFromToken(selectedToToken);
-      }
       setToToken(token);
+      if (fromToken && fromToken.address.toLowerCase() === token.address.toLowerCase()) setFromToken(undefined);
     }
-    setFromAmount("");
     setSelectorSide(null);
+    setSearch("");
+    setQuote(null);
+    setQuoteError("");
   };
 
-  const handlePreview = async () => {
-    if (!selectedFromToken || !selectedToToken || !fromAmount || !Number.isFinite(Number(fromAmount)) || Number(fromAmount) <= 0) {
-      return;
-    }
-    if (insufficientBalance) return;
-    if (amountPrecisionError || fromBalanceRaw === undefined) {
-      setPreviewError(amountValidationError || "Unable to verify the live balance. Please try again.");
-      return;
-    }
-
-    setPreviewError("");
-    setView("confirm");
-    setPreparingPreview(true);
-    try {
-      SwapController.setSourceTokenAmount("");
-      SwapController.setToTokenAmount("");
-      await SwapController.setSourceToken(selectedFromToken);
-      await SwapController.setToToken(selectedToToken);
-      SwapController.setSourceTokenAmount(fromAmount);
-      await SwapController.getInitialGasPrice();
-      await SwapController.swapTokens();
-    } catch (error) {
-      console.error("Unable to prepare the Reown swap preview:", error);
-      setPreviewError("Unable to prepare the secure swap preview. Please try again.");
-    } finally {
-      setPreparingPreview(false);
-    }
+  const switchDirection = () => {
+    setFromToken(selectedToToken);
+    setToToken(selectedFromToken);
+    setFromAmount("");
+    setQuote(null);
+    setQuoteError("");
   };
 
-  const handleConfirmSwap = async () => {
-    if (!selectedFromToken || !selectedToToken || !fromAmount) return;
-    setOpeningSwap(true);
-    setPreviewError("");
+  const executeSwap = async () => {
+    if (!quote?.transactionRequest || !balanceAddress) {
+      setActionError("A valid swap quote is required before executing.");
+      return;
+    }
+    const tx = quote.transactionRequest;
+    const txChainId = tx.chainId ?? selectedChainId;
+    if (!tx.to || !tx.data) {
+      setActionError("The provider returned an incomplete transaction. Please try again.");
+      return;
+    }
+    setExecutingSwap(true);
+    setActionError("");
     try {
-      const amount = Number(fromAmount);
-      if (!Number.isFinite(amount) || amount <= 0) {
-        throw new Error("Enter a valid amount before swapping.");
+      if (walletChainId !== txChainId) {
+        setExecutionStep("Switching network...");
+        await switchChainAsync({ chainId: txChainId });
       }
+
+      if (needsApproval && approvalAddress && fromTokenAddress && fromAmountRaw) {
+        setExecutionStep("Approving token spend...");
+        await writeContractAsync({
+          address: fromTokenAddress,
+          abi: ERC20_ABI,
+          functionName: "approve",
+          args: [getAddress(approvalAddress), BigInt(fromAmountRaw)],
+          chainId: txChainId,
+        });
+      }
+
+      setExecutionStep("Confirm in your wallet...");
+      const hash: Hash = await sendTransactionAsync({
+        to: getAddress(tx.to),
+        data: tx.data as `0x${string}`,
+        value: tx.value ? BigInt(tx.value) : undefined,
+        chainId: txChainId,
+      });
+      setTxHash(hash);
       await createProfileTransaction({
         transactionType: "swap",
         status: "pending",
         platform: "Native",
+      }).catch((logError) => {
+        console.error("Unable to log swap transaction:", logError);
       });
-      await open({
-        view: "Swap",
-        arguments: {
-          fromToken: selectedFromToken.symbol,
-          toToken: selectedToToken.symbol,
-          amount: fromAmount,
-        },
-      });
+      setView("history");
     } catch (error) {
-      console.error("Unable to open the Reown swap view:", error);
-      setPreviewError("Unable to open the secure Reown swap view. Please try again.");
+      console.error("Swap execution failed:", error);
+      setActionError(error instanceof Error ? error.message : "Swap failed. Please try again.");
     } finally {
-      setOpeningSwap(false);
+      setExecutingSwap(false);
+      setExecutionStep("");
     }
   };
 
-  const quotedReceiveAmount = Number(controllerState.toTokenAmount);
-  const spendAmountNumber = Number(fromAmount);
-  const quoteRate = quotedReceiveAmount > 0 && spendAmountNumber > 0
-    ? quotedReceiveAmount / spendAmountNumber
-    : undefined;
-  const estimatedGasUsd = controllerState.gasPriceInUSD;
-
-  if (view === "history") {
-    return (
-      <CustomActivityLedger
-        activeWalletAddress={activeWalletAddress}
-        onClose={() => setView("convert")}
-      />
-    );
-  }
+  const insufficientFunds = insufficientBalance;
+  const canReview =
+    amountIsValid &&
+    !insufficientFunds &&
+    !quoteLoading &&
+    Boolean(quote?.transactionRequest) &&
+    !executingSwap;
 
   return (
     <div
-      className="fixed inset-0 z-[50] flex items-start justify-center bg-[#0d1527]/95 p-0 backdrop-blur-md sm:p-6"
+      className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-[#0d1527]/95 p-0 backdrop-blur-md sm:px-6 sm:pb-6"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <section
-        aria-label="Convert tokens"
+        aria-labelledby="swap-modal-title"
         aria-modal="true"
-        className="relative max-h-[100dvh] w-full max-w-xl overflow-y-auto border border-[#1e293b] bg-[#0d1527] p-5 pb-8 shadow-[0_24px_100px_rgba(0,0,0,0.55)] sm:max-h-[92dvh] sm:rounded-3xl sm:p-7"
+        className="swap-modal-sheet relative min-h-dvh w-full max-w-lg border border-[#1e293b] bg-[#0d1527] p-5 pb-10 shadow-[0_24px_100px_rgba(0,0,0,0.55)] sm:min-h-0 sm:rounded-3xl sm:p-7"
         role="dialog"
       >
-        <div className="mb-6 flex items-center justify-between gap-3 border-b border-[#1e293b] pb-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              aria-pressed={true}
-              className="whitespace-nowrap rounded-xl border border-[#3b82f6] bg-[#16223f] px-3 py-2 text-sm font-semibold text-white sm:px-4"
-              onClick={() => setView("convert")}
-              type="button"
-            >
-              Convert Tokens
-            </button>
-            <button
-              aria-pressed={false}
-              className="whitespace-nowrap rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2 text-xs font-semibold text-[#94a3b8] transition-colors hover:text-white sm:px-4 sm:text-sm"
-              onClick={() => setView("history")}
-              type="button"
-            >
-              Converts History
-            </button>
-          </div>
-          <button
-            aria-label="Close convert modal"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-400 transition-colors hover:border-[#3b82f6] hover:text-white"
-            onClick={onClose}
-            type="button"
-          >
-            <X size={18} />
-          </button>
-        </div>
+        {/* Top-left back arrow navigation */}
+        <button
+          aria-label={view === "history" ? "Back to swap" : selectorSide ? "Back to assets" : "Close swap"}
+          className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+          onClick={() => {
+            if (view === "history") setView("convert");
+            else if (selectorSide) setSelectorSide(null);
+            else onClose();
+          }}
+          type="button"
+        >
+          <ArrowLeft aria-hidden="true" size={19} />
+        </button>
 
-        {view === "confirm" ? (
-          <div className="space-y-5">
-            <div>
+        <div className="swap-modal-view" key={view}>
+          {view === "convert" && (
+            <>
+              <div className="mb-6 pr-12">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
+                  Multi-chain swap
+                </p>
+                <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl" id="swap-modal-title">
+                  Convert assets
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
+                  Swap across Base, Ethereum, BNB Chain, Polygon, Arbitrum and Optimism via LI.FI.
+                </p>
+              </div>
+
+              {/* Network selector */}
+              <div className="mb-4">
+                <label className="mb-2 block text-sm font-medium text-[#94a3b8]" htmlFor="swap-network">
+                  Network
+                </label>
+                <div className="relative">
+                  <select
+                    className="w-full appearance-none rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 pr-10 text-sm font-semibold text-white outline-none transition-colors focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]"
+                    id="swap-network"
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      setSelectedChainId(next);
+                      setFromToken(undefined);
+                      setToToken(undefined);
+                      setFromAmount("");
+                      setQuote(null);
+                      setQuoteError("");
+                    }}
+                    value={selectedChainId}
+                  >
+                    {SUPPORTED_CHAINS.map((chain) => (
+                      <option key={chain.id} value={chain.id}>
+                        {chain.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
+                </div>
+              </div>
+
+              {/* From / To token cards */}
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">You pay</span>
+                    <span className="text-xs text-[#94a3b8]">
+                      Balance:{" "}
+                      <span className="font-semibold text-white">
+                        {fromBalanceFormatted !== undefined
+                          ? `${formatTokenAmount(fromBalanceFormatted, 6)} ${selectedFromToken?.symbol ?? ""}`
+                          : "—"}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
+                      onClick={() => { setSelectorSide("spend"); setSearch(""); }}
+                      type="button"
+                    >
+                      <TokenIcon token={selectedFromToken} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-bold text-white">
+                          {selectedFromToken?.symbol ?? "Select"}
+                        </span>
+                        <span className="block truncate text-[11px] text-[#94a3b8]">
+                          {selectedFromToken?.name ?? ""}
+                        </span>
+                      </span>
+                      <ChevronDown aria-hidden="true" className="ml-auto shrink-0 text-slate-500" size={16} />
+                    </button>
+                    <input
+                      className="w-28 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-right font-mono text-sm text-white outline-none transition-colors placeholder:text-slate-600 focus:border-[#3b82f6]"
+                      inputMode="decimal"
+                      onChange={(event) => setFromAmount(event.target.value.replace(/[^0-9.]/g, ""))}
+                      placeholder="0.00"
+                      type="text"
+                      value={fromAmount}
+                    />
+                  </div>
+                  {insufficientFunds && (
+                    <p className="mt-2 text-xs font-medium text-red-400">Insufficient balance</p>
+                  )}
+                </div>
+
+                <div className="flex justify-center">
+                  <button
+                    aria-label="Reverse swap direction"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-blue-400 transition-colors hover:border-[#3b82f6] hover:text-white"
+                    onClick={switchDirection}
+                    type="button"
+                  >
+                    <ArrowDownUp aria-hidden="true" size={17} />
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">You receive</span>
+                    <span className="text-xs text-[#94a3b8]">
+                      ≈{" "}
+                      <span className="font-semibold text-white">
+                        {estimatedToAmount !== undefined
+                          ? `${formatTokenAmount(String(estimatedToAmount), 6)} ${selectedToToken?.symbol ?? ""}`
+                          : quoteLoading
+                            ? "Quoting..."
+                            : "—"}
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    className="flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
+                    onClick={() => { setSelectorSide("receive"); setSearch(""); }}
+                    type="button"
+                  >
+                    <TokenIcon token={selectedToToken} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-bold text-white">
+                        {selectedToToken?.symbol ?? "Select"}
+                      </span>
+                      <span className="block truncate text-[11px] text-[#94a3b8]">
+                        {selectedToToken?.name ?? ""}
+                      </span>
+                    </span>
+                    <ChevronDown aria-hidden="true" className="ml-auto shrink-0 text-slate-500" size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {(quoteError || actionError) && (
+                <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300" role="alert">
+                  <span>{quoteError || actionError}</span>
+                </div>
+              )}
+
+              {quote?.estimate?.feeCosts && quote.estimate.feeCosts.length > 0 && (
+                <p className="mt-3 text-center text-[11px] text-[#94a3b8]">
+                  Includes provider fees
+                  {quote.estimate.executionDuration
+                    ? ` · est. ${Math.ceil(quote.estimate.executionDuration / 60)} min`
+                    : ""}
+                </p>
+              )}
+
               <button
-                className="mb-4 rounded-lg px-1 py-1 text-sm font-medium text-[#94a3b8] transition-colors hover:text-white"
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#3b82f6] px-4 py-3.5 font-bold text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!canReview}
+                onClick={() => {
+                  setActionError("");
+                  setTxHash("");
+                  setView("history");
+                  void executeSwap();
+                }}
+                type="button"
+              >
+                {executingSwap || quoteLoading ? (
+                  <>
+                    <LoaderCircle aria-hidden="true" className="animate-spin" size={18} />
+                    {executingSwap ? executionStep || "Processing..." : "Fetching quote..."}
+                  </>
+                ) : needsApproval ? (
+                  "Review & approve swap"
+                ) : (
+                  "Review & swap"
+                )}
+              </button>
+
+              {tokensLoading && (
+                <p className="mt-3 text-center text-xs text-[#94a3b8]">Loading multi-chain assets...</p>
+              )}
+              {tokenLoadError && (
+                <p className="mt-3 text-center text-xs text-red-300" role="alert">{tokenLoadError}</p>
+              )}
+            </>
+          )}
+
+          {view === "history" && (
+            <div className="py-6">
+              <div className="mb-6 flex items-start gap-3">
+                <ShieldCheck aria-hidden="true" className="mt-1 shrink-0 text-emerald-400" size={22} />
+                <div>
+                  <h2 className="text-xl font-bold text-white" id="swap-modal-title">
+                    {txHash ? "Swap submitted" : "Processing swap"}
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-[#94a3b8]">
+                    {txHash
+                      ? "Your swap transaction was submitted to the network. It may take a few minutes to settle."
+                      : actionError
+                        ? "The swap could not be completed."
+                        : "Confirm the transaction in your connected wallet to finish the swap."}
+                  </p>
+                </div>
+              </div>
+              {txHash && (
+                <p className="mb-4 break-all rounded-xl border border-[#1e293b] bg-[#16223f] p-3 font-mono text-xs text-[#94a3b8]">
+                  {txHash}
+                </p>
+              )}
+              {actionError && !txHash && (
+                <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300" role="alert">
+                  <span>{actionError}</span>
+                </div>
+              )}
+              <button
+                className="mt-4 w-full rounded-xl bg-[#3b82f6] px-4 py-3 font-bold text-white transition-colors hover:bg-blue-500"
                 onClick={() => {
                   setView("convert");
-                  setPreviewError("");
+                  setFromAmount("");
+                  setQuote(null);
                 }}
                 type="button"
               >
-                ← Back to Convert
+                Done
               </button>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">Secure transaction review</p>
-              <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">Confirm Swap</h2>
-              <p className="mt-1 text-sm text-[#94a3b8]">Review the live Reown quote before continuing.</p>
             </div>
-
-            <div className="space-y-3 rounded-2xl border border-[#1e293b] bg-[#16223f] p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-sm text-[#94a3b8]">You spend</span>
-                <span className="text-right font-semibold text-white">{fromAmount} {selectedFromToken?.symbol}</span>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-sm text-[#94a3b8]">Estimated receive</span>
-                <span className="text-right font-semibold text-white">
-                  {controllerState.loadingQuote || preparingPreview
-                    ? "Calculating..."
-                    : controllerState.toTokenAmount
-                      ? `${formatBalance(controllerState.toTokenAmount)} ${selectedToToken?.symbol}`
-                      : "Quote unavailable"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-4 border-t border-[#1e293b] pt-3">
-                <span className="text-sm text-[#94a3b8]">Conversion rate</span>
-                <span className="text-right text-sm font-medium text-white">
-                  {quoteRate !== undefined
-                    ? `1 ${selectedFromToken?.symbol} ≈ ${formatBalance(String(quoteRate))} ${selectedToToken?.symbol}`
-                    : controllerState.loadingQuote || preparingPreview
-                      ? "Calculating..."
-                      : "Quote unavailable"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-sm text-[#94a3b8]">Estimated network gas fee</span>
-                <span className="text-right text-sm font-medium text-white">
-                  {typeof estimatedGasUsd === "number" && Number.isFinite(estimatedGasUsd) && estimatedGasUsd > 0
-                    ? `≈ $${estimatedGasUsd.toFixed(2)} USD`
-                    : "Calculating..."}
-                </span>
-              </div>
-            </div>
-
-            {previewError && (
-              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300" role="alert">
-                {previewError}
-              </p>
-            )}
-
-            <button
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/30 bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3.5 font-bold text-white shadow-lg shadow-blue-900/20 transition hover:from-blue-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={preparingPreview || openingSwap}
-              onClick={() => void handleConfirmSwap()}
-              type="button"
-            >
-              {(preparingPreview || openingSwap) && <LoaderCircle className="animate-spin" size={17} />}
-              {openingSwap ? "Opening Reown swap..." : "Confirm Swap"}
-            </button>
-          </div>
-        ) : (
-          <>
-        <div className="mb-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
-            {controllerState.networkTokenSymbol ? `${controllerState.networkTokenSymbol} Network` : "Reown Swap"}
-          </p>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">Convert Tokens</h2>
-          <p className="mt-1 text-sm text-[#94a3b8]">Choose assets and review your trade securely in Reown AppKit.</p>
+          )}
         </div>
 
-        <div className="space-y-3">
-          <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4 transition-colors focus-within:border-[#3b82f6] sm:p-5">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-white">Spend</span>
-              <span className="truncate text-right text-xs text-[#94a3b8]">
-                Available: {displayBalance(fromBalanceValue, fromBalancePending)} {selectedFromToken?.symbol ?? ""}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                aria-label={`Select spend token${selectedFromToken ? `, currently ${selectedFromToken.symbol}` : ""}`}
-                className="flex shrink-0 items-center gap-2 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-white transition-colors hover:border-[#3b82f6] disabled:opacity-50"
-                disabled={!tokens.length}
-                onClick={() => {
-                  setSearch("");
-                  setSelectorSide("spend");
-                }}
-                type="button"
-              >
-                {selectedFromToken && <TokenIcon token={selectedFromToken} />}
-                <span className="font-semibold">{selectedFromToken?.symbol ?? "Loading"}</span>
-                <ChevronDown aria-hidden="true" className="text-[#94a3b8]" size={16} />
-              </button>
-              <input
-                aria-label="Spend amount"
-                className="min-w-0 flex-1 bg-transparent text-right text-2xl font-semibold text-white outline-none placeholder:text-slate-500 sm:text-3xl"
-                inputMode="decimal"
-                onChange={(event) => {
-                  if (/^\d*\.?\d*$/.test(event.target.value)) setFromAmount(event.target.value);
-                }}
-                placeholder="0.00"
-                value={fromAmount}
-              />
-            </div>
-            {amountValidationError && (
-              <p className="mt-2 w-fit text-xs font-medium leading-tight text-red-400" role="alert">
-                {amountValidationError}
-              </p>
-            )}
-            <div className="mt-3 flex justify-end">
-              <button
-                className="text-xs font-semibold text-[#94a3b8] transition-colors hover:text-white disabled:opacity-50"
-                disabled={!fromBalanceValue || !Number(fromBalanceValue)}
-                onClick={() => setFromAmount(fromBalanceValue ?? "")}
-                type="button"
-              >
-                Max
-              </button>
-            </div>
-          </div>
-
-          <div className="relative z-10 -my-1 flex justify-center">
-            <button
-              aria-label="Invert spend and receive tokens"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#1e293b] bg-[#16223f] text-[#3b82f6] transition-colors hover:border-[#3b82f6] hover:text-white"
-              onClick={() => {
-                setFromToken(selectedToToken);
-                setToToken(selectedFromToken);
-                setFromAmount("");
-              }}
-              type="button"
-            >
-              <ArrowDownUp size={19} />
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4 transition-colors focus-within:border-[#3b82f6] sm:p-5">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-white">Receive</span>
-              <span className="truncate text-right text-xs text-[#94a3b8]">
-                Available: {displayBalance(toBalanceValue, toBalancePending)} {selectedToToken?.symbol ?? ""}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                aria-label={`Select receive token${selectedToToken ? `, currently ${selectedToToken.symbol}` : ""}`}
-                className="flex shrink-0 items-center gap-2 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-white transition-colors hover:border-[#3b82f6] disabled:opacity-50"
-                disabled={!tokens.length}
-                onClick={() => {
-                  setSearch("");
-                  setSelectorSide("receive");
-                }}
-                type="button"
-              >
-                {selectedToToken && <TokenIcon token={selectedToToken} />}
-                <span className="font-semibold">{selectedToToken?.symbol ?? "Loading"}</span>
-                <ChevronDown aria-hidden="true" className="text-[#94a3b8]" size={16} />
-              </button>
-              <input
-                aria-label="Estimated receive amount"
-                className="min-w-0 flex-1 bg-transparent text-right text-2xl font-semibold text-white outline-none placeholder:text-slate-500 sm:text-3xl"
-                placeholder="0.00"
-                readOnly
-                value=""
-              />
-            </div>
-          </div>
-
-          {tokenLoadError && (
-            <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300" role="alert">
-              {tokenLoadError}
-            </p>
-          )}
-          {controllerState.tokensLoading && (
-            <p className="flex items-center gap-2 px-1 text-xs text-[#94a3b8]" role="status">
-              <LoaderCircle className="animate-spin" size={14} /> Loading Reown-supported assets...
-            </p>
-          )}
-          {!controllerState.tokensLoading && !tokens.length && (
-            <p className="rounded-xl border border-[#1e293b] bg-[#16223f] p-3 text-sm text-[#94a3b8]" role="status">
-              No assets are currently available from Reown AppKit for this network.
-            </p>
-          )}
-          {!activeWalletAddress && (
-            <p className="rounded-xl border border-[#1e293b] bg-[#16223f] p-3 text-sm text-[#94a3b8]">
-              Connect a wallet to view available balances and trade.
-            </p>
-          )}
-          <button
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/30 bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3.5 font-bold text-white shadow-lg shadow-blue-900/20 transition hover:from-blue-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!selectedFromToken || !selectedToToken || !fromAmount || !Number.isFinite(Number(fromAmount)) || Number(fromAmount) <= 0 || Boolean(amountValidationError) || fromBalancePending || openingSwap}
-            onClick={() => void handlePreview()}
-            type="button"
-          >
-            {preparingPreview && <LoaderCircle className="animate-spin" size={17} />}
-            {preparingPreview ? "Preparing secure preview..." : "Preview"}
-          </button>
-        </div>
-          </>
-        )}
-
+        {/* Token selector sheet */}
         {selectorSide && (
-          <div
-            className="fixed inset-0 z-[60] flex items-start justify-center bg-[#0d1527]/95 p-0 backdrop-blur-md sm:p-6"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) setSelectorSide(null);
-            }}
-          >
-            <section
-              aria-label={`Select ${selectorSide === "spend" ? "spend" : "receive"} token`}
-              aria-modal="true"
-              className="flex max-h-[100dvh] min-h-[min(100dvh,34rem)] w-full max-w-xl flex-col overflow-hidden border border-[#1e293b] bg-[#0d1527] p-5 shadow-[0_24px_100px_rgba(0,0,0,0.55)] sm:max-h-[92dvh] sm:min-h-0 sm:rounded-3xl sm:p-7"
-              role="dialog"
-            >
-              <div className="mb-5 flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-bold text-white">Select a token</h2>
-                  <p className="text-xs text-[#94a3b8]">Assets available in Reown AppKit</p>
-                </div>
-                <button
-                  aria-label="Close token selector"
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-400 hover:border-[#3b82f6] hover:text-white"
-                  onClick={() => setSelectorSide(null)}
-                  type="button"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <label className="relative mb-4 block">
-                <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" size={17} />
+          <div className="absolute inset-0 z-20 flex flex-col rounded-3xl bg-[#0d1527]">
+            <div className="flex items-center gap-3 border-b border-[#1e293b] p-4">
+              <button
+                aria-label="Back to swap"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white"
+                onClick={() => setSelectorSide(null)}
+                type="button"
+              >
+                <ArrowLeft aria-hidden="true" size={18} />
+              </button>
+              <h3 className="text-base font-bold text-white">
+                {selectorSide === "spend" ? "Select asset to pay" : "Select asset to receive"}
+              </h3>
+            </div>
+            <div className="border-b border-[#1e293b] p-4">
+              <div className="flex items-center gap-2 rounded-xl border border-[#1e293b] bg-[#16223f] px-3 py-2.5">
+                <Search aria-hidden="true" className="text-slate-500" size={16} />
                 <input
                   autoFocus
-                  className="w-full rounded-xl border border-[#1e293b] bg-[#16223f] py-3 pl-10 pr-4 text-sm text-white outline-none placeholder:text-slate-500 focus:border-[#3b82f6]"
+                  className="w-full bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search name, symbol, or address"
+                  placeholder="Search by name, symbol or address"
+                  type="text"
                   value={search}
                 />
-              </label>
-
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
-                {filteredTokens.map((token) => {
-                  const selectedToken = selectorSide === "spend" ? selectedFromToken : selectedToToken;
-                  const selected = token.address.toLowerCase() === selectedToken?.address.toLowerCase();
-                  const balance = balanceForToken(token);
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2">
+              {tokensLoading ? (
+                <p className="py-10 text-center text-sm text-[#94a3b8]">Loading assets...</p>
+              ) : filteredTokens.length ? (
+                filteredTokens.map((token) => {
+                  const isSelected =
+                    (selectorSide === "spend" ? selectedFromToken : selectedToToken)?.address.toLowerCase() ===
+                    token.address.toLowerCase();
                   return (
                     <button
-                      className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
-                        selected
-                          ? "border-[#3b82f6] bg-[#16223f]"
-                          : "border-[#1e293b] bg-[#16223f] hover:border-[#3b82f6]"
-                      }`}
-                      key={token.address}
-                      onClick={() => selectToken(token)}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[#16223f] ${isSelected ? "bg-[#16223f]" : ""}`}
+                      key={`${token.chainId}-${token.address}`}
+                      onClick={() => selectToken(selectorSide, token)}
                       type="button"
                     >
                       <TokenIcon token={token} />
                       <span className="min-w-0 flex-1">
-                        <span className="block font-semibold text-white">{token.symbol}</span>
-                        <span className="block truncate text-xs text-[#94a3b8]">{token.name}</span>
+                        <span className="block truncate text-sm font-bold text-white">{token.symbol}</span>
+                        <span className="block truncate text-[11px] text-[#94a3b8]">{token.name}</span>
                       </span>
-                      <span className="text-right text-xs text-[#94a3b8]">
-                        <span className="block">Available</span>
-                        <span className="text-white">{balance}</span>
-                      </span>
+                      {token.priceUSD && Number(token.priceUSD) > 0 && (
+                        <span className="text-xs text-[#94a3b8]">
+                          ${Number(token.priceUSD).toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                        </span>
+                      )}
                     </button>
                   );
-                })}
-                {!filteredTokens.length && (
-                  <p className="py-8 text-center text-sm text-[#94a3b8]">
-                    {controllerState.tokensLoading ? "Loading assets..." : "No supported assets match that search."}
-                  </p>
-                )}
-              </div>
-            </section>
+                })
+              ) : (
+                <p className="py-10 text-center text-sm text-[#94a3b8]">No supported assets match that search.</p>
+              )}
+            </div>
           </div>
         )}
+
       </section>
     </div>
   );

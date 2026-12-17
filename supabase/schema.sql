@@ -6,6 +6,9 @@ ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS wallet_address TEXT;
 
 ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS solana_address TEXT;
+
+ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS claimed_balance NUMERIC;
 
 ALTER TABLE public.profiles

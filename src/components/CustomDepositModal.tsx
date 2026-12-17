@@ -14,7 +14,6 @@ import {
   Copy,
   LoaderCircle,
   WalletCards,
-  X,
 } from "lucide-react";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -47,12 +46,15 @@ export default function CustomDepositModal({
   const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle");
   const [onrampError, setOnrampError] = useState("");
   const [paymentWalletAddress, setPaymentWalletAddress] = useState("");
+  const [solanaAddress, setSolanaAddress] = useState("");
+  const [depositNetwork, setDepositNetwork] = useState<"evm" | "solana">("evm");
   const [isVerifyingWallet, setIsVerifyingWallet] = useState(false);
   const [isLoggingPayment, setIsLoggingPayment] = useState(false);
   const copyTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectModalWasOpened = useRef(false);
   const walletVerificationRequest = useRef(0);
   const depositAddress = userWalletAddress;
+  const activeDepositAddress = depositNetwork === "solana" ? solanaAddress : depositAddress;
   const { open } = useAppKit();
   const { address: appKitAddress, isConnected, status } = useAppKitAccount();
   const {
@@ -72,17 +74,33 @@ export default function CustomDepositModal({
   };
 
   const qrCodeQuery = useQuery({
-    queryKey: ["deposit-wallet-qr", depositAddress],
+    queryKey: ["deposit-wallet-qr", depositNetwork, activeDepositAddress],
     queryFn: () =>
-      QRCode.toDataURL(depositAddress, {
+      QRCode.toDataURL(activeDepositAddress, {
         width: 160,
         margin: 2,
         errorCorrectionLevel: "M",
       }),
-    enabled: view === "onchain" && Boolean(depositAddress),
+    enabled: view === "onchain" && Boolean(activeDepositAddress),
     staleTime: Infinity,
     retry: false,
   });
+
+  // Load the linked Solana profile address once for the network selector.
+  useEffect(() => {
+    let active = true;
+    fetch("/api/profile/wallet", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { solanaAddress?: unknown } | null) => {
+        if (active && typeof data?.solanaAddress === "string" && data.solanaAddress.trim()) {
+          setSolanaAddress(data.solanaAddress.trim());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -186,9 +204,10 @@ export default function CustomDepositModal({
 
   const handleCopyAddress = async () => {
     if (copyTimeout.current) clearTimeout(copyTimeout.current);
+    if (!activeDepositAddress) return;
 
     try {
-      await navigator.clipboard.writeText(depositAddress);
+      await navigator.clipboard.writeText(activeDepositAddress);
       setCopyStatus("copied");
     } catch (error) {
       console.error("Failed to copy deposit address:", error);
@@ -361,12 +380,15 @@ export default function CustomDepositModal({
         role="dialog"
       >
         <button
-          aria-label="Close deposit"
-          className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-400 transition-colors hover:border-blue-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          onClick={closeModal}
+          aria-label={view === "methods" ? "Close deposit" : "Back to select method"}
+          className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+          onClick={() => {
+            if (view === "methods") closeModal();
+            else updateView("methods");
+          }}
           type="button"
         >
-          <X aria-hidden="true" size={19} />
+          <ArrowLeft aria-hidden="true" size={19} />
         </button>
 
         <div key={view} className="deposit-modal-view">
@@ -446,23 +468,13 @@ export default function CustomDepositModal({
 
           {view === "fiat" && (
             <>
-              <div className="mb-6 flex items-start gap-3 pr-12">
-                <button
-                  aria-label="Back to select method"
-                  className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-                  onClick={() => updateView("methods")}
-                  type="button"
-                >
-                  <ArrowLeft aria-hidden="true" size={19} />
-                </button>
-                <div>
-                  <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
-                    Fiat deposit
-                  </p>
-                  <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
-                    Payment details
-                  </h2>
-                </div>
+              <div className="mb-6 pr-12">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
+                  Fiat deposit
+                </p>
+                <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
+                  Payment details
+                </h2>
               </div>
 
               <div className="space-y-5">
@@ -501,23 +513,39 @@ export default function CustomDepositModal({
 
           {view === "onchain" && (
             <>
-              <div className="mb-5 flex items-start gap-3 pr-12">
-                <button
-                  aria-label="Back to select method"
-                  className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-                  onClick={() => updateView("methods")}
-                  type="button"
+              <div className="mb-5 pr-12">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
+                  Wallet transfer
+                </p>
+                <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
+                  On-Chain Deposit
+                </h2>
+              </div>
+
+              {/* Network / asset selector */}
+              <div className="mb-5">
+                <label className="mb-2 block text-sm font-medium text-[#94a3b8]" htmlFor="deposit-network">
+                  Network
+                </label>
+                <select
+                  className="w-full rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 text-sm font-semibold text-white outline-none transition-colors focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]"
+                  id="deposit-network"
+                  onChange={(event) => {
+                    setDepositNetwork(event.target.value === "solana" ? "solana" : "evm");
+                    setCopyStatus("idle");
+                  }}
+                  value={depositNetwork}
                 >
-                  <ArrowLeft aria-hidden="true" size={19} />
-                </button>
-                <div>
-                  <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
-                    Wallet transfer
+                  <option value="evm">EVM — Base Network (0x address)</option>
+                  <option value="solana" disabled={!solanaAddress}>
+                    Solana{solanaAddress ? "" : " (not linked)"}
+                  </option>
+                </select>
+                {depositNetwork === "solana" && !solanaAddress && (
+                  <p className="mt-2 text-xs text-amber-300" role="alert">
+                    No Solana address is linked to your profile yet. Connect a Solana wallet in AppKit to enable this network.
                   </p>
-                  <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
-                    On-Chain Deposit
-                  </h2>
-                </div>
+                )}
               </div>
 
               <div className="mb-5 flex flex-col items-center rounded-2xl border border-[#1e293b] bg-[#16223f] px-5 py-5">
@@ -533,8 +561,10 @@ export default function CustomDepositModal({
                     />
                   ) : (
                     <div className="flex h-40 w-40 items-center justify-center px-3 text-center text-xs text-slate-600">
-                      {!depositAddress
-                        ? "Link a wallet to receive crypto"
+                      {!activeDepositAddress
+                        ? depositNetwork === "solana"
+                          ? "No Solana address linked"
+                          : "Link a wallet to receive crypto"
                         : qrCodeQuery.isError
                           ? "Unable to generate QR code"
                           : "Generating QR code..."}
@@ -542,14 +572,14 @@ export default function CustomDepositModal({
                   )}
                 </div>
                 <p className="mt-3 text-xs text-[#94a3b8]">
-                  Scan to copy your wallet address
+                  Scan to copy your {depositNetwork === "solana" ? "Solana" : "Base"} wallet address
                 </p>
               </div>
 
               <p className="mb-2 text-sm font-medium text-[#94a3b8]">Deposit address</p>
               <div className="flex items-center gap-2 rounded-xl border border-[#1e293b] bg-[#16223f] p-2.5 sm:p-3">
                 <span className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-white sm:text-sm">
-                  {depositAddress || "No profile wallet is linked"}
+                  {activeDepositAddress || (depositNetwork === "solana" ? "No Solana address is linked" : "No profile wallet is linked")}
                 </span>
                 <button
                   aria-label={copyStatus === "copied" ? "Address copied" : "Copy deposit address"}
@@ -560,7 +590,7 @@ export default function CustomDepositModal({
                         ? "border-red-500/30 bg-red-500/10 text-red-300"
                         : "border-[#1e293b] bg-[#0d1527] text-white hover:border-[#3b82f6]"
                   }`}
-                  disabled={!depositAddress || copyStatus === "copied"}
+                  disabled={!activeDepositAddress || copyStatus === "copied"}
                   onClick={handleCopyAddress}
                   type="button"
                 >
@@ -574,7 +604,9 @@ export default function CustomDepositModal({
               </div>
               <div className="mt-5 rounded-xl border border-[#1e293b] bg-[#16223f]/70 p-3.5">
                 <p className="text-xs leading-5 text-[#94a3b8]">
-                  Notice: Ensure you only send supported crypto assets to this address using the Base Network. Transferring funds via any other network will result in permanent loss.
+                  {depositNetwork === "solana"
+                    ? "Notice: Ensure you only send supported SPL tokens to this address using the Solana network. Transferring funds via any other network will result in permanent loss."
+                    : "Notice: Ensure you only send supported crypto assets to this address using the Base Network. Transferring funds via any other network will result in permanent loss."}
                 </p>
               </div>
             </>
