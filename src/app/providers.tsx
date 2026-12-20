@@ -10,11 +10,9 @@ import {
   polygon,
   arbitrum,
   optimism,
-  solana,
   type AppKitNetwork,
 } from '@reown/appkit/networks';
 import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
-import { SolanaAdapter } from '@reown/appkit-adapter-solana';
 import { WagmiProvider, createStorage } from 'wagmi';
 
 const projectId = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || '';
@@ -23,9 +21,12 @@ const metadata = {
   name: 'RTR Network',
   description: 'Cryptocurrency Mining Platform',
   url: 'https://rtrnetwork.com',
-  icons: ['https://rtrnetwork.com'],
+  icons: ['https://rtrnetwork.com/icon.png'],
 };
 
+// Solana is intentionally excluded: mixing SolanaAdapter with the embedded
+// email/social wallet (smartAccount) hangs the auth iframe on mobile.
+// Solana addresses are still supported for display/send via profile wallet.
 const networks: [AppKitNetwork, ...AppKitNetwork[]] = [
   base,
   mainnet,
@@ -33,7 +34,6 @@ const networks: [AppKitNetwork, ...AppKitNetwork[]] = [
   polygon,
   arbitrum,
   optimism,
-  solana,
 ];
 
 const wagmiAdapter = new WagmiAdapter({
@@ -45,10 +45,8 @@ const wagmiAdapter = new WagmiAdapter({
   }),
 });
 
-const solanaWeb3JsAdapter = new SolanaAdapter();
-
 const appKit = createAppKit({
-  adapters: [wagmiAdapter, solanaWeb3JsAdapter],
+  adapters: [wagmiAdapter],
   networks,
   metadata,
   projectId,
