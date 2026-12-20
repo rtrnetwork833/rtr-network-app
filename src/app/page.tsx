@@ -1334,6 +1334,8 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
   const [showWalletError, setShowWalletError] = useState(false);
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [copiedWallet, setCopiedWallet] = useState<"evm" | "solana" | null>(null);
+  const { open } = useAppKit();
+  const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
 
   useEffect(() => {
     setIsMounted(true);
@@ -1341,11 +1343,11 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
 
   useEffect(() => {
     let active = true;
-    resolveProfileSolanaAddress()
+    resolveProfileSolanaAddress(solanaAccountAddress ?? undefined)
       .then((address) => { if (active) setSolanaAddress(address); })
       .catch(() => { if (active) setSolanaAddress(null); });
     return () => { active = false; };
-  }, []);
+  }, [solanaAccountAddress]);
 
   const copyWalletAddress = async (kind: "evm" | "solana", value: string) => {
     try {
@@ -1483,8 +1485,16 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
                   {copiedWallet === "solana" ? <Check size={13} /> : <Copy size={13} />}
                 </button>
               </span>
+            ) : solanaAccountAddress ? (
+              <span className="tracking-wider text-xs text-blue-400 animate-pulse">Syncing…</span>
             ) : (
-              <span className="tracking-wider text-xs text-slate-600">Not linked</span>
+              <button
+                type="button"
+                onClick={() => void open({ view: "Connect", namespace: "solana" })}
+                className="tracking-wider text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors"
+              >
+                Activate Solana →
+              </button>
             )}
           </div>
         </div>
