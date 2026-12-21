@@ -30,13 +30,13 @@ type DepositView = "methods" | "fiat" | "onchain";
 type CopyStatus = "idle" | "copied" | "error";
 
 const DEPOSIT_NETWORKS = [
-  { id: "base", chainId: 8453, label: "Base", addressKind: "evm", notice: "Base Network" },
-  { id: "ethereum", chainId: 1, label: "Ethereum (ERC20)", addressKind: "evm", notice: "Ethereum Network" },
-  { id: "bsc", chainId: 56, label: "BNB Chain (BEP20)", addressKind: "evm", notice: "BNB Smart Chain" },
-  { id: "polygon", chainId: 137, label: "Polygon", addressKind: "evm", notice: "Polygon Network" },
-  { id: "arbitrum", chainId: 42161, label: "Arbitrum", addressKind: "evm", notice: "Arbitrum One" },
-  { id: "optimism", chainId: 10, label: "Optimism", addressKind: "evm", notice: "Optimism Network" },
-  { id: "solana", chainId: 1151111081099710, label: "Solana (SPL)", addressKind: "solana", notice: "Solana network" },
+  { id: "base", chainId: 8453, label: "Base", addressKind: "evm", notice: "Base" },
+  { id: "ethereum", chainId: 1, label: "Ethereum (ERC20)", addressKind: "evm", notice: "Ethereum" },
+  { id: "bsc", chainId: 56, label: "BNB Smart Chain (BEP20)", addressKind: "evm", notice: "BNB Smart Chain" },
+  { id: "polygon", chainId: 137, label: "Polygon", addressKind: "evm", notice: "Polygon" },
+  { id: "arbitrum", chainId: 42161, label: "Arbitrum", addressKind: "evm", notice: "Arbitrum" },
+  { id: "optimism", chainId: 10, label: "Optimism", addressKind: "evm", notice: "Optimism" },
+  { id: "solana", chainId: 1151111081099710, label: "Solana (SPL)", addressKind: "solana", notice: "Solana" },
 ] as const;
 type DepositNetworkId = (typeof DEPOSIT_NETWORKS)[number]["id"];
 type DepositNetwork = (typeof DEPOSIT_NETWORKS)[number];
@@ -65,19 +65,17 @@ interface DepositCoin {
 
 const POPULAR_COIN_ORDER = ["USDT", "USDC", "ETH", "BNB", "SOL", "POL", "WBTC", "CBBTC"];
 const DEPOSIT_CHAINS_PARAM = "8453,1,56,137,42161,10,1151111081099710";
-const LIFI_ICON_BASE =
-  "https://raw.githubusercontent.com/lifinance/types/main/src/assets/icons/tokens";
 
 function coreCoin(
   symbol: string,
   name: string,
-  iconFile: string,
+  logoURL: string,
   chainIds: number[],
 ): DepositCoin {
   return {
     symbol,
     name,
-    logoURI: `${LIFI_ICON_BASE}/${iconFile}.svg`,
+    logoURI: logoURL,
     networks: chainIds.map((chainId) => ({ chainId, token: { symbol, name } })),
   };
 }
@@ -85,13 +83,13 @@ function coreCoin(
 // Instant built-in catalog — renders with zero network delay. Remote LI.FI
 // search results are appended behind these when the user types 2+ characters.
 const CORE_DEPOSIT_COINS: DepositCoin[] = [
-  coreCoin("USDT", "Tether USD", "usdt", [56, 1, 137, 42161, 10, 1151111081099710]),
-  coreCoin("USDC", "USD Coin", "usdc", [8453, 1, 56, 137, 42161, 10, 1151111081099710]),
-  coreCoin("ETH", "Ethereum", "eth", [8453, 1, 42161, 10]),
-  coreCoin("BNB", "BNB", "bnb", [56]),
-  coreCoin("SOL", "Solana", "sol", [1151111081099710]),
-  coreCoin("POL", "Polygon", "pol", [137]),
-  coreCoin("BTC", "Wrapped Bitcoin (cbBTC / WBTC / BTCB)", "wbtc", [8453, 1, 56]),
+  coreCoin("USDT", "Tether USD", "https://assets.coingecko.com/coins/images/325/small/Tether.png", [56, 1, 137, 42161, 10, 1151111081099710]),
+  coreCoin("USDC", "USD Coin", "https://assets.coingecko.com/coins/images/6319/small/usdc.png", [8453, 1, 56, 137, 42161, 10, 1151111081099710]),
+  coreCoin("ETH", "Ethereum", "https://assets.coingecko.com/coins/images/279/small/ethereum.png", [8453, 1, 42161, 10]),
+  coreCoin("BNB", "BNB", "https://assets.coingecko.com/coins/images/825/small/bnb-icon2_2x.png", [56]),
+  coreCoin("SOL", "Solana", "https://assets.coingecko.com/coins/images/4128/small/solana.png", [1151111081099710]),
+  coreCoin("POL", "Polygon", "https://assets.coingecko.com/coins/images/4713/small/polygon.png", [137]),
+  coreCoin("BTC", "Bitcoin · Wrapped", "https://assets.coingecko.com/coins/images/1/small/bitcoin.png", [8453, 1, 56]),
 ];
 
 function groupTokenEntries(entries: LifiTokenEntry[]): DepositCoin[] {
@@ -167,7 +165,7 @@ export default function CustomDepositModal({
   const [onrampError, setOnrampError] = useState("");
   const [paymentWalletAddress, setPaymentWalletAddress] = useState("");
   const [depositNetwork, setDepositNetwork] = useState<DepositNetworkId>("base");
-  const [onchainStep, setOnchainStep] = useState<"asset" | "network">("asset");
+  const [onchainStep, setOnchainStep] = useState<"asset" | "network" | "qr">("asset");
   const [depositAssetQuery, setDepositAssetQuery] = useState("");
   const [debouncedAssetQuery, setDebouncedAssetQuery] = useState("");
   const [selectedCoin, setSelectedCoin] = useState<DepositCoin | null>(null);
@@ -261,7 +259,7 @@ export default function CustomDepositModal({
 
   const depositAddress = userWalletAddress;
   const selectedNetwork =
-    (onchainStep === "network" && selectedCoin
+    (onchainStep === "qr" && selectedCoin
       ? coinNetworks.find((network) => network.id === depositNetwork) ?? coinNetworks[0]
       : undefined) ?? DEPOSIT_NETWORKS[0];
   const isSolanaSelected = selectedNetwork.addressKind === "solana";
@@ -276,7 +274,7 @@ export default function CustomDepositModal({
         margin: 2,
         errorCorrectionLevel: "M",
       }),
-    enabled: view === "onchain" && onchainStep === "network" && Boolean(activeDepositAddress),
+    enabled: view === "onchain" && onchainStep === "qr" && Boolean(activeDepositAddress),
     staleTime: Infinity,
     retry: false,
   });
@@ -547,6 +545,7 @@ export default function CustomDepositModal({
       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
       onClick={() => {
         if (view === "methods") closeModal();
+        else if (view === "onchain" && onchainStep === "qr") setOnchainStep("network");
         else if (view === "onchain" && onchainStep === "network") setOnchainStep("asset");
         else updateView("methods");
       }}
@@ -709,11 +708,24 @@ export default function CustomDepositModal({
                 {backButton}
                 <div className="min-w-0">
                   <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
-                    {onchainStep === "asset" ? "Wallet transfer" : `Deposit ${selectedCoin?.symbol ?? ""}`}
+                    Wallet transfer
                   </p>
-                  <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
-                    {onchainStep === "asset" ? "On-Chain Deposit" : "Choose Network"}
-                  </h2>
+                  {onchainStep === "asset" ? (
+                    <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
+                      On-Chain Deposit
+                    </h2>
+                  ) : (
+                    <div className="flex items-center gap-2.5">
+                      {onchainStep === "qr" && selectedCoin && (
+                        <CoinIcon logoURI={selectedCoin.logoURI} symbol={selectedCoin.symbol} />
+                      )}
+                      <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl" id="deposit-modal-title">
+                        {onchainStep === "network"
+                          ? "Choose Network"
+                          : `Deposit ${selectedCoin?.symbol ?? ""}`}
+                      </h2>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -795,46 +807,69 @@ export default function CustomDepositModal({
                     </span>
                   </div>
 
-                  {/* Network pills — only chains where this coin exists */}
-                  <div className="mb-5">
-                    <p className="mb-2 text-sm font-medium text-[#94a3b8]">Network</p>
-                    <div
-                      aria-label="Deposit network"
-                      className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                      role="group"
-                    >
-                      {coinNetworks.map((network) => {
-                        const isActive = network.id === selectedNetwork.id;
-                        const isSolanaPill = network.addressKind === "solana";
-                        const pillDisabled = isSolanaPill && !linkedSolanaAddress;
-                        return (
-                          <button
-                            aria-pressed={isActive}
-                            className={`shrink-0 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6] ${
-                              isActive
-                                ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white"
-                                : "border-[#1e293b] bg-[#16223f] text-[#94a3b8] hover:border-[#3b82f6]/60 hover:text-white"
-                            } ${pillDisabled ? "opacity-50" : ""}`}
-                            disabled={pillDisabled}
-                            key={network.id}
-                            onClick={() => {
-                              setDepositNetwork(network.id);
-                              setCopyStatus("idle");
-                            }}
-                            title={isSolanaPill && !linkedSolanaAddress ? "No Solana address linked" : undefined}
-                            type="button"
-                          >
-                            {network.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {isSolanaSelected && !linkedSolanaAddress && (
-                      <p className="mt-2 text-xs text-amber-300" role="alert">
-                        No Solana address is linked to your profile yet. Activate Solana from the Portfolio wallet card to enable this network.
-                      </p>
-                    )}
+                  {/* Step 2 — vertical network cards (only chains where this coin exists) */}
+                  <div className="space-y-2">
+                    {coinNetworks.map((network) => {
+                      const isSolanaCard = network.addressKind === "solana";
+                      const cardDisabled = isSolanaCard && !linkedSolanaAddress;
+                      return (
+                        <button
+                          className={`flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#16223f] p-3.5 text-left transition-colors hover:border-[#3b82f6]/60 hover:bg-[#192949] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6] ${
+                            cardDisabled ? "opacity-50" : ""
+                          }`}
+                          disabled={cardDisabled}
+                          key={network.id}
+                          onClick={() => {
+                            setDepositNetwork(network.id);
+                            setCopyStatus("idle");
+                            setOnchainStep("qr");
+                          }}
+                          title={isSolanaCard && !linkedSolanaAddress ? "No Solana address linked" : undefined}
+                          type="button"
+                        >
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#0d1527] text-[10px] font-bold text-blue-300">
+                            {isSolanaCard ? "SOL" : "0x"}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-white">
+                              {network.label}
+                            </span>
+                            <span className="block text-xs text-[#94a3b8]">
+                              {isSolanaCard ? "Solana wallet address" : "EVM wallet address (0x...)"}
+                            </span>
+                          </span>
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="shrink-0 text-slate-500 transition-colors group-hover:text-[#3b82f6]"
+                            size={18}
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
+                  {coinNetworks.some((network) => network.addressKind === "solana") && !linkedSolanaAddress && (
+                    <p className="mt-3 text-xs text-amber-300" role="alert">
+                      No Solana address is linked to your profile yet. Activate Solana from the Portfolio wallet card to enable this network.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {onchainStep === "qr" && selectedCoin && (
+                <>
+                  {/* Step 3 — network switcher row */}
+                  <button
+                    className="mb-5 flex w-full items-center justify-between rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 text-left transition-colors hover:border-[#3b82f6]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+                    onClick={() => setOnchainStep("network")}
+                    type="button"
+                  >
+                    <span className="text-sm text-[#94a3b8]">
+                      Network: <span className="font-semibold text-white">{selectedNetwork.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1 text-xs font-semibold text-blue-400">
+                      Change <ChevronRight aria-hidden="true" size={14} />
+                    </span>
+                  </button>
 
                   <div className="mb-5 flex flex-col items-center rounded-2xl border border-[#1e293b] bg-[#16223f] px-5 py-5">
                     <div className="flex h-44 w-44 items-center justify-center rounded-2xl bg-white p-2.5 shadow-lg shadow-black/20">
@@ -890,16 +925,9 @@ export default function CustomDepositModal({
                       {copyStatus === "copied" ? "Copied!" : copyStatus === "error" ? "Failed" : "Copy"}
                     </button>
                   </div>
-                  <p className="mt-2 text-[11px] leading-4 text-[#64748b]">
-                    {isSolanaSelected
-                      ? "This is your dedicated Solana address for SOL and SPL tokens (USDC, USDT, etc.)."
-                      : "All EVM networks (Base, Ethereum, BNB Chain, Polygon, Arbitrum, Optimism) share this same 0x... wallet address. Always match the network you select when withdrawing from an exchange."}
-                  </p>
                   <div className="mt-5 rounded-xl border border-[#1e293b] bg-[#16223f]/70 p-3.5">
                     <p className="text-xs leading-5 text-[#94a3b8]">
-                      {isSolanaSelected
-                        ? `Notice: Send only ${selectedCoin.symbol} via the ${selectedNetwork.notice} to this address. Transferring funds via any other network or token will result in permanent loss.`
-                        : `Notice: Send only ${selectedCoin.symbol} via the ${selectedNetwork.notice} to this address. Transferring funds via any other network or token will result in permanent loss.`}
+                      {`Send only ${selectedCoin.symbol} via the ${selectedNetwork.notice} network to this address. Sending any other coin or using a different network may result in permanent loss.`}
                     </p>
                   </div>
                 </>
