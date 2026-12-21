@@ -65,6 +65,86 @@ interface DepositCoin {
 
 const POPULAR_COIN_ORDER = ["USDT", "USDC", "ETH", "BNB", "SOL", "POL", "WBTC", "CBBTC"];
 const DEPOSIT_CHAINS_PARAM = "8453,1,56,137,42161,10,1151111081099710";
+const LIFI_ICON_BASE =
+  "https://raw.githubusercontent.com/lifinance/types/main/src/assets/icons/tokens";
+
+function coreCoin(
+  symbol: string,
+  name: string,
+  iconFile: string,
+  chainIds: number[],
+): DepositCoin {
+  return {
+    symbol,
+    name,
+    logoURI: `${LIFI_ICON_BASE}/${iconFile}.svg`,
+    networks: chainIds.map((chainId) => ({ chainId, token: { symbol, name } })),
+  };
+}
+
+// Instant built-in catalog — renders with zero network delay. Remote LI.FI
+// search results are appended behind these when the user types 2+ characters.
+const CORE_DEPOSIT_COINS: DepositCoin[] = [
+  coreCoin("USDT", "Tether USD", "usdt", [56, 1, 137, 42161, 10, 1151111081099710]),
+  coreCoin("USDC", "USD Coin", "usdc", [8453, 1, 56, 137, 42161, 10, 1151111081099710]),
+  coreCoin("ETH", "Ethereum", "eth", [8453, 1, 42161, 10]),
+  coreCoin("BNB", "BNB", "bnb", [56]),
+  coreCoin("SOL", "Solana", "sol", [1151111081099710]),
+  coreCoin("POL", "Polygon", "pol", [137]),
+  coreCoin("BTC", "Wrapped Bitcoin (cbBTC / WBTC / BTCB)", "wbtc", [8453, 1, 56]),
+];
+
+function groupTokenEntries(entries: LifiTokenEntry[]): DepositCoin[] {
+  const coinMap = new Map<string, DepositCoin>();
+  for (const token of entries) {
+    const symbol = typeof token.symbol === "string" ? token.symbol.trim() : "";
+    if (!symbol) continue;
+    const key = symbol.toUpperCase();
+    let coin = coinMap.get(key);
+    if (!coin) {
+      coin = {
+        symbol,
+        name: typeof token.name === "string" && token.name.trim() ? token.name.trim() : symbol,
+        logoURI: typeof token.logoURI === "string" ? token.logoURI : undefined,
+        networks: [],
+      };
+      coinMap.set(key, coin);
+    }
+    if (!coin.logoURI && typeof token.logoURI === "string") coin.logoURI = token.logoURI;
+    const chainId = typeof token.chainId === "number" ? token.chainId : Number(token.chainId);
+    if (Number.isInteger(chainId) && !coin.networks.some((entry) => entry.chainId === chainId)) {
+      coin.networks.push({ chainId, token });
+    }
+  }
+  const coins = [...coinMap.values()];
+  const rank = (coin: DepositCoin) => {
+    const index = POPULAR_COIN_ORDER.indexOf(coin.symbol.toUpperCase());
+    return index === -1 ? POPULAR_COIN_ORDER.length : index;
+  };
+  return coins.sort((a, b) => {
+    const rankDiff = rank(a) - rank(b);
+    return rankDiff !== 0 ? rankDiff : a.symbol.localeCompare(b.symbol);
+  });
+}
+
+function CoinIcon({ symbol, logoURI }: { symbol: string; logoURI?: string }) {
+  return (
+    <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527]">
+      <span className="text-[10px] font-bold text-blue-300">{symbol.slice(0, 3)}</span>
+      {logoURI && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          alt=""
+          className="absolute inset-0 h-full w-full object-contain"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+          src={logoURI}
+        />
+      )}
+    </span>
+  );
+}
 
 const depositModalStepKey = "rtr-deposit-modal-step";
 
@@ -89,6 +169,7 @@ export default function CustomDepositModal({
   const [depositNetwork, setDepositNetwork] = useState<DepositNetworkId>("base");
   const [onchainStep, setOnchainStep] = useState<"asset" | "network">("asset");
   const [depositAssetQuery, setDepositAssetQuery] = useState("");
+  const [debouncedAssetQuery, setDebouncedAssetQuery] = useState("");
   const [selectedCoin, setSelectedCoin] = useState<DepositCoin | null>(null);
   const [isVerifyingWallet, setIsVerifyingWallet] = useState(false);
   const [isLoggingPayment, setIsLoggingPayment] = useState(false);
@@ -113,66 +194,53 @@ export default function CustomDepositModal({
     }
   };
 
-  // Live LI.FI token catalog across all 7 supported chains.
+  // Debounce the catalog search so mobile browsers never fire a request per keystroke.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedAssetQuery(depositAssetQuery.trim());
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [depositAssetQuery]);
+
+  // Remote LI.FI search — only fires once the user types 2+ characters.
+  // CORE_DEPOSIT_COINS renders instantly regardless; this only appends extras.
   const depositTokensQuery = useQuery({
-    queryKey: ["lifi-deposit-tokens"],
+    queryKey: ["lifi-deposit-search", debouncedAssetQuery],
     queryFn: async () => {
-      const response = await fetch(`/api/swap?chains=${DEPOSIT_CHAINS_PARAM}`, { cache: "no-store" });
-      if (!response.ok) throw new Error("Unable to load supported coins.");
-      return response.json() as Promise<{ tokens?: Record<string, LifiTokenEntry[]> }>;
+      const response = await fetch(
+        `/api/swap?q=${encodeURIComponent(debouncedAssetQuery)}&chains=${DEPOSIT_CHAINS_PARAM}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("Unable to search supported coins.");
+      return response.json() as Promise<{ coins?: LifiTokenEntry[] }>;
     },
-    enabled: view === "onchain",
-    staleTime: Infinity,
+    enabled: view === "onchain" && debouncedAssetQuery.length >= 2,
+    staleTime: 60_000,
     retry: 1,
   });
 
-  // Group raw per-chain token lists into coins with their available networks.
-  const depositCoins = useMemo<DepositCoin[]>(() => {
-    const rawTokens = depositTokensQuery.data?.tokens;
-    if (!rawTokens) return [];
-    const coinMap = new Map<string, DepositCoin>();
-    for (const [chainKey, tokenList] of Object.entries(rawTokens)) {
-      const chainId = Number(chainKey);
-      if (!Number.isInteger(chainId) || !Array.isArray(tokenList)) continue;
-      for (const token of tokenList) {
-        const symbol = typeof token.symbol === "string" ? token.symbol.trim() : "";
-        if (!symbol) continue;
-        const key = symbol.toUpperCase();
-        let coin = coinMap.get(key);
-        if (!coin) {
-          coin = {
-            symbol,
-            name: typeof token.name === "string" && token.name.trim() ? token.name.trim() : symbol,
-            logoURI: typeof token.logoURI === "string" ? token.logoURI : undefined,
-            networks: [],
-          };
-          coinMap.set(key, coin);
-        }
-        if (!coin.logoURI && typeof token.logoURI === "string") coin.logoURI = token.logoURI;
-        if (!coin.networks.some((entry) => entry.chainId === chainId)) {
-          coin.networks.push({ chainId, token });
-        }
-      }
-    }
-    const coins = [...coinMap.values()];
-    const rank = (coin: DepositCoin) => {
-      const index = POPULAR_COIN_ORDER.indexOf(coin.symbol.toUpperCase());
-      return index === -1 ? POPULAR_COIN_ORDER.length : index;
-    };
-    return coins.sort((a, b) => {
-      const rankDiff = rank(a) - rank(b);
-      return rankDiff !== 0 ? rankDiff : a.symbol.localeCompare(b.symbol);
-    });
+  const remoteDepositCoins = useMemo<DepositCoin[]>(() => {
+    const list = depositTokensQuery.data?.coins;
+    return Array.isArray(list) ? groupTokenEntries(list) : [];
   }, [depositTokensQuery.data]);
 
-  const filteredDepositCoins = useMemo(() => {
+  // Core coins render instantly; remote matches append behind them (deduped
+  // by symbol) and the whole list is hard-capped so phones never freeze.
+  const filteredDepositCoins = useMemo<DepositCoin[]>(() => {
     const query = depositAssetQuery.trim().toLowerCase();
-    if (!query) return depositCoins;
-    return depositCoins.filter(
-      (coin) =>
-        coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
+    const coreMatches =
+      query.length < 2
+        ? CORE_DEPOSIT_COINS
+        : CORE_DEPOSIT_COINS.filter(
+            (coin) =>
+              coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
+          );
+    const coreSymbols = new Set(coreMatches.map((coin) => coin.symbol.toUpperCase()));
+    const remoteMatches = remoteDepositCoins.filter(
+      (coin) => !coreSymbols.has(coin.symbol.toUpperCase()),
     );
-  }, [depositCoins, depositAssetQuery]);
+    return [...coreMatches, ...remoteMatches].slice(0, 30);
+  }, [depositAssetQuery, remoteDepositCoins]);
 
   // Only the networks where the selected coin actually exists.
   const coinNetworks = useMemo<DepositNetwork[]>(() => {
@@ -669,24 +737,21 @@ export default function CustomDepositModal({
                   </div>
 
                   <div className="max-h-[52dvh] space-y-1.5 overflow-y-auto pr-1">
-                    {depositTokensQuery.isLoading && (
-                      <div className="flex items-center justify-center gap-2 py-10 text-sm text-[#94a3b8]">
-                        <LoaderCircle aria-hidden="true" className="animate-spin text-blue-300" size={18} />
-                        Loading supported coins...
-                      </div>
-                    )}
-                    {depositTokensQuery.isError && (
-                      <p className="py-8 text-center text-sm text-red-300" role="alert">
-                        Unable to load the coin catalog. Please try again.
+                    {debouncedAssetQuery.length >= 2 && depositTokensQuery.isFetching && (
+                      <p className="py-2 text-center text-[11px] text-[#64748b]">
+                        Searching all networks...
                       </p>
                     )}
-                    {!depositTokensQuery.isLoading &&
-                      !depositTokensQuery.isError &&
-                      filteredDepositCoins.length === 0 && (
-                        <p className="py-8 text-center text-sm text-[#94a3b8]">
-                          No supported coins match your search.
-                        </p>
-                      )}
+                    {debouncedAssetQuery.length >= 2 && depositTokensQuery.isError && (
+                      <p className="py-4 text-center text-xs text-amber-300/80">
+                        Live search unavailable — showing core coins.
+                      </p>
+                    )}
+                    {filteredDepositCoins.length === 0 && (
+                      <p className="py-8 text-center text-sm text-[#94a3b8]">
+                        No supported coins match your search.
+                      </p>
+                    )}
                     {filteredDepositCoins.map((coin) => (
                       <button
                         className="group flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#16223f] p-3 text-left transition-colors hover:border-[#3b82f6]/60 hover:bg-[#192949] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
@@ -694,16 +759,7 @@ export default function CustomDepositModal({
                         onClick={() => selectDepositCoin(coin)}
                         type="button"
                       >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527]">
-                          {coin.logoURI ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img alt="" className="h-6 w-6 object-contain" src={coin.logoURI} />
-                          ) : (
-                            <span className="text-[10px] font-bold text-blue-300">
-                              {coin.symbol.slice(0, 3)}
-                            </span>
-                          )}
-                        </span>
+                        <CoinIcon logoURI={coin.logoURI} symbol={coin.symbol} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold text-white">
                             {coin.symbol}
@@ -728,16 +784,7 @@ export default function CustomDepositModal({
                 <>
                   {/* Coin summary */}
                   <div className="mb-4 flex items-center gap-3 rounded-xl border border-[#1e293b] bg-[#16223f] p-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527]">
-                      {selectedCoin.logoURI ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img alt="" className="h-6 w-6 object-contain" src={selectedCoin.logoURI} />
-                      ) : (
-                        <span className="text-[10px] font-bold text-blue-300">
-                          {selectedCoin.symbol.slice(0, 3)}
-                        </span>
-                      )}
-                    </span>
+                    <CoinIcon logoURI={selectedCoin.logoURI} symbol={selectedCoin.symbol} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold text-white">
                         {selectedCoin.symbol} — {selectedCoin.name}

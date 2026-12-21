@@ -24,7 +24,7 @@ function parseChainIds(raw: string | null) {
   return [...new Set(ids)];
 }
 
-async function fetchLifi(path: string, params: Record<string, string>) {
+async function fetchLifiJson(path: string, params: Record<string, string>) {
   const url = new URL(`${LIFI_BASE_URL}${path}`);
   for (const [key, value] of Object.entries(params)) {
     if (value) url.searchParams.set(key, value);
@@ -37,20 +37,33 @@ async function fetchLifi(path: string, params: Record<string, string>) {
   const body = await response.text();
   if (!response.ok) {
     console.error("LI.FI request failed:", response.status, body.slice(0, 500));
-    return NextResponse.json(
-      {
-        error: "The swap provider rejected the request.",
-        providerStatus: response.status,
-        providerError: body.slice(0, 1000),
-      },
-      { status: 502 },
-    );
+    return {
+      error: NextResponse.json(
+        {
+          error: "The swap provider rejected the request.",
+          providerStatus: response.status,
+          providerError: body.slice(0, 1000),
+        },
+        { status: 502 },
+      ),
+    };
   }
   try {
-    return NextResponse.json(JSON.parse(body));
+    return { data: JSON.parse(body) as { tokens?: Record<string, unknown[]> } };
   } catch {
-    return NextResponse.json({ error: "The swap provider returned an invalid response." }, { status: 502 });
+    return {
+      error: NextResponse.json(
+        { error: "The swap provider returned an invalid response." },
+        { status: 502 },
+      ),
+    };
   }
+}
+
+async function fetchLifi(path: string, params: Record<string, string>) {
+  const result = await fetchLifiJson(path, params);
+  if ("error" in result) return result.error;
+  return NextResponse.json(result.data);
 }
 
 export async function GET(request: Request) {
@@ -94,6 +107,49 @@ export async function GET(request: Request) {
       fee,
       order: "CHEAPEST",
     });
+  }
+
+  // Search mode: ?q=<term> returns a slim, capped flat coin list for the
+  // deposit picker instead of the full multi-thousand-token payload.
+  const searchQuery = searchParams.get("q")?.trim().toLowerCase() ?? "";
+  if (searchQuery) {
+    const chainIds = parseChainIds(searchParams.get("chains"));
+    if (!chainIds.length) {
+      return NextResponse.json({ error: "No supported chains requested." }, { status: 400 });
+    }
+    const result = await fetchLifiJson("/tokens", { chains: chainIds.join(",") });
+    if ("error" in result) return result.error;
+
+    const allTokens: Array<Record<string, unknown>> = [];
+    const rawTokens = result.data?.tokens;
+    if (rawTokens && typeof rawTokens === "object") {
+      for (const list of Object.values(rawTokens)) {
+        if (Array.isArray(list)) allTokens.push(...(list as Array<Record<string, unknown>>));
+      }
+    }
+
+    const completeness = (token: Record<string, unknown>) =>
+      (token.logoURI ? 1 : 0) + (token.priceUSD ? 1 : 0);
+
+    const coins = allTokens
+      .filter((token) => {
+        const symbol = String(token.symbol ?? "").toLowerCase();
+        const name = String(token.name ?? "").toLowerCase();
+        return symbol.includes(searchQuery) || name.includes(searchQuery);
+      })
+      .map((token) => ({
+        address: token.address,
+        symbol: token.symbol,
+        name: token.name,
+        decimals: token.decimals,
+        priceUSD: token.priceUSD,
+        logoURI: token.logoURI,
+        chainId: token.chainId,
+      }))
+      .sort((a, b) => completeness(b) - completeness(a))
+      .slice(0, 40);
+
+    return NextResponse.json({ coins });
   }
 
   // Default action: token lists per chain (LI.FI /tokens)
