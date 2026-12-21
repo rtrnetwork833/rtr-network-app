@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   useAccount,
   useBalance,
   useEstimateGas,
   useGasPrice,
+  useReadContract,
   useReadContracts,
   useSendTransaction,
   useSwitchChain,
@@ -31,9 +33,11 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   ChevronRight,
+  ClipboardPaste,
   CreditCard,
   LoaderCircle,
   RefreshCw,
+  Search,
   UsersRound,
   X,
 } from "lucide-react";
@@ -58,14 +62,48 @@ interface WalletAsset {
   chainId: number;
 }
 
+interface CatalogCoin {
+  address: string;
+  chainId: number;
+  symbol: string;
+  name: string;
+  decimals: number;
+  logoURI?: string;
+  priceUSD?: string;
+}
+
+interface SendAsset {
+  key: string;
+  chainId: number;
+  address: Address | null;
+  symbol: string;
+  name: string;
+  decimals: number;
+  logoURI?: string;
+  isNative: boolean;
+  isSolana?: boolean;
+  balance?: bigint;
+}
+
 const SEND_CHAINS = [
-  { id: base.id, name: "Base", symbol: "ETH" },
-  { id: mainnet.id, name: "Ethereum", symbol: "ETH" },
-  { id: bsc.id, name: "BNB Chain", symbol: "BNB" },
-  { id: polygon.id, name: "Polygon", symbol: "POL" },
-  { id: arbitrum.id, name: "Arbitrum", symbol: "ETH" },
-  { id: optimism.id, name: "Optimism", symbol: "ETH" },
+  { id: base.id, name: "Base", symbol: "ETH", logo: "https://assets.coingecko.com/asset_platforms/images/131/small/base.jpeg" },
+  { id: mainnet.id, name: "Ethereum", symbol: "ETH", logo: "https://assets.coingecko.com/coins/images/279/small/ethereum.png" },
+  { id: bsc.id, name: "BNB Chain", symbol: "BNB", logo: "https://assets.coingecko.com/coins/images/825/small/bnb-icon2_2x.png" },
+  { id: polygon.id, name: "Polygon", symbol: "POL", logo: "https://assets.coingecko.com/coins/images/4713/small/polygon.png" },
+  { id: arbitrum.id, name: "Arbitrum", symbol: "ETH", logo: "https://assets.coingecko.com/coins/images/16547/small/photo_2023-03-29_21.47.00.jpeg" },
+  { id: optimism.id, name: "Optimism", symbol: "ETH", logo: "https://assets.coingecko.com/coins/images/25244/small/Optimism.png" },
 ] as const;
+
+const SOLANA_CHAIN_ID = 1151111081099710;
+const SOLANA_CHAIN_INFO = {
+  id: SOLANA_CHAIN_ID,
+  name: "Solana (SPL)",
+  symbol: "SOL",
+  logo: "https://assets.coingecko.com/coins/images/4128/small/solana.png",
+};
+const ALL_SEND_CHAINS = [...SEND_CHAINS, SOLANA_CHAIN_INFO] as const;
+const CATALOG_CHAINS_PARAM = "8453,1,56,137,42161,10,1151111081099710";
+const PER_CHAIN_CATALOG_LIMIT = 80;
 
 const SOLANA_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -81,6 +119,25 @@ interface NativeBalanceInfo {
 
 // Per-chain native balance probe — rendered once per supported chain so the
 // asset list can include live multi-chain balances without hook loops.
+function AssetIcon({ logoURI, symbol }: { logoURI?: string; symbol: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527]">
+      {logoURI && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+          src={logoURI}
+        />
+      ) : (
+        <span className="text-[11px] font-bold text-blue-300">{symbol.slice(0, 4)}</span>
+      )}
+    </span>
+  );
+}
+
 function ChainNativeProbe({
   chainId,
   address,
@@ -156,6 +213,7 @@ function conciseAmount(value: bigint, decimals: number, precision = 6) {
 export default function CustomSendModal({ onClose }: CustomSendModalProps) {
   const { address, chainId, isConnected } = useAccount();
   const { address: appKitAddress, isConnected: isAppKitConnected } = useAppKitAccount();
+  const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
   const { caipNetwork } = useAppKitNetwork();
   const { open } = useAppKit();
   const { switchChainAsync, isPending: isSwitchingChain } = useSwitchChain();
@@ -178,6 +236,12 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
   const [assetRefreshCount, setAssetRefreshCount] = useState(0);
   const [nativeBalances, setNativeBalances] = useState<Record<number, NativeBalanceInfo | null>>({});
   const [nativeProbeFailed, setNativeProbeFailed] = useState<Record<number, boolean>>({});
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+  const [assetSearch, setAssetSearch] = useState("");
+  const [assetNetworkFilter, setAssetNetworkFilter] = useState<"all" | number>("all");
+  const [visibleAssetCount, setVisibleAssetCount] = useState(60);
+  const [profileSolanaAddress, setProfileSolanaAddress] = useState<string | null>(null);
+  const [solanaBalanceLamports, setSolanaBalanceLamports] = useState<bigint | null>(null);
 
   const handleNativeProbeResult = useMemo(
     () => (chainId: number, info: NativeBalanceInfo | null, failed: boolean) => {
@@ -252,6 +316,67 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     };
   }, [assetRefreshCount, balanceAddress, caipNetwork, isBaseNetwork, walletSessionConnected]);
 
+  // Live multi-chain token catalog (same blue-chip sorted feed as Deposit/Swap).
+  const catalogQuery = useQuery({
+    queryKey: ["send-asset-catalog", CATALOG_CHAINS_PARAM],
+    queryFn: async () => {
+      const response = await fetch(`/api/swap?catalog=1&chains=${CATALOG_CHAINS_PARAM}`);
+      if (!response.ok) throw new Error("Unable to load the asset catalog.");
+      const data = (await response.json()) as { coins?: CatalogCoin[] };
+      return Array.isArray(data.coins) ? data.coins : [];
+    },
+    staleTime: Infinity,
+    enabled: screen === "onchain" || assetPickerOpen,
+  });
+
+  // Resolve the user's permanent Solana address: live Reown account first,
+  // then the address stored on their Supabase profile.
+  const solanaAddress = solanaAccountAddress ?? profileSolanaAddress;
+  useEffect(() => {
+    if (solanaAccountAddress || profileSolanaAddress) return;
+    let active = true;
+    void fetch("/api/profile/wallet", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { solanaAddress?: string | null } | null) => {
+        if (active && typeof body?.solanaAddress === "string" && body.solanaAddress) {
+          setProfileSolanaAddress(body.solanaAddress);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [solanaAccountAddress, profileSolanaAddress]);
+
+  // Live SOL balance via public Solana RPC (lamports → SOL, 9 decimals).
+  useEffect(() => {
+    if (!solanaAddress) {
+      setSolanaBalanceLamports(null);
+      return;
+    }
+    let active = true;
+    void fetch("https://api.mainnet-beta.solana.com", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getBalance",
+        params: [solanaAddress],
+      }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { result?: { value?: number } } | null) => {
+        if (active && typeof body?.result?.value === "number") {
+          setSolanaBalanceLamports(BigInt(body.result.value));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [solanaAddress]);
+
   const assetCandidates = useMemo(() => {
     const uniqueAssets = new Map<string, WalletAsset>();
     for (const token of discoveredTokens) {
@@ -322,6 +447,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
       symbol: chain.symbol,
       name: `${chain.name} Native`,
       decimals: nativeBalances[chain.id]?.decimals ?? 18,
+      logoUri: chain.logo,
       isNative: true,
       chainId: chain.id,
       balance: nativeBalances[chain.id]?.value,
@@ -344,13 +470,156 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     );
     return [...baseAssets, ...multiChainAssets];
   }, [assetCandidates, erc20Balances.data, nativeBalance.data?.value, otherChainNativeAssets]);
+
+  // Full multi-chain asset catalog: every EVM chain contributes its native
+  // asset plus its top LI.FI tokens; Solana contributes native SOL.
+  const catalogAssets = useMemo<SendAsset[]>(() => {
+    const evmChainIds = new Set<number>(SEND_CHAINS.map((chain) => chain.id));
+    const coinsByChain = new Map<number, CatalogCoin[]>();
+    for (const coin of catalogQuery.data ?? []) {
+      if (!evmChainIds.has(coin.chainId)) continue;
+      if (
+        !coin.address ||
+        !coin.symbol ||
+        coin.address.toLowerCase() === nativeTokenAddress ||
+        !Number.isInteger(coin.decimals) ||
+        coin.decimals < 0 ||
+        coin.decimals > 36
+      ) {
+        continue;
+      }
+      const list = coinsByChain.get(coin.chainId) ?? [];
+      if (list.length < PER_CHAIN_CATALOG_LIMIT) list.push(coin);
+      coinsByChain.set(coin.chainId, list);
+    }
+    const assets: SendAsset[] = [];
+    for (const chain of SEND_CHAINS) {
+      const info = nativeBalances[chain.id];
+      assets.push({
+        key: `${chain.id}:native`,
+        chainId: chain.id,
+        address: null,
+        symbol: chain.symbol,
+        name: `${chain.name} Native`,
+        decimals: info?.decimals ?? 18,
+        logoURI: chain.logo,
+        isNative: true,
+        balance: info?.value,
+      });
+      for (const coin of coinsByChain.get(chain.id) ?? []) {
+        assets.push({
+          key: `${chain.id}:${coin.address.toLowerCase()}`,
+          chainId: coin.chainId,
+          address: isAddress(coin.address) ? getAddress(coin.address) : null,
+          symbol: coin.symbol,
+          name: coin.name,
+          decimals: coin.decimals,
+          logoURI: coin.logoURI,
+          isNative: false,
+        });
+      }
+    }
+    if (solanaAddress) {
+      assets.push({
+        key: `${SOLANA_CHAIN_ID}:native`,
+        chainId: SOLANA_CHAIN_ID,
+        address: null,
+        symbol: "SOL",
+        name: "Solana",
+        decimals: 9,
+        logoURI: SOLANA_CHAIN_INFO.logo,
+        isNative: true,
+        isSolana: true,
+        balance: solanaBalanceLamports ?? undefined,
+      });
+    }
+    return assets;
+  }, [catalogQuery.data, nativeBalances, solanaAddress, solanaBalanceLamports]);
+
+  // Merge discovered positive-balance assets over the catalog so holdings
+  // always sort to the top while every supported coin stays browsable.
+  const allSendAssets = useMemo<SendAsset[]>(() => {
+    const map = new Map<string, SendAsset>();
+    for (const asset of catalogAssets) map.set(asset.key, asset);
+    for (const token of liveAssets) {
+      const rawKey = `${token.chainId}:${(token.address ?? nativeTokenAddress).toLowerCase()}`;
+      const existing = map.get(rawKey);
+      if (existing) {
+        map.set(rawKey, { ...existing, balance: token.balance });
+      } else {
+        map.set(rawKey, {
+          key: rawKey,
+          chainId: token.chainId,
+          address: token.address,
+          symbol: token.symbol,
+          name: token.name,
+          decimals: token.decimals,
+          logoURI: token.logoUri,
+          isNative: token.isNative,
+          balance: token.balance,
+        });
+      }
+    }
+    return [...map.values()].sort(
+      (a, b) =>
+        Number(b.balance !== undefined && b.balance > BigInt(0)) -
+        Number(a.balance !== undefined && a.balance > BigInt(0)),
+    );
+  }, [catalogAssets, liveAssets]);
+
+  const filteredPickerAssets = useMemo(() => {
+    const query = assetSearch.trim().toLowerCase();
+    const pool =
+      assetNetworkFilter === "all"
+        ? allSendAssets
+        : allSendAssets.filter((asset) => asset.chainId === assetNetworkFilter);
+    if (!query) return pool;
+    return pool.filter(
+      (asset) =>
+        asset.symbol.toLowerCase().includes(query) ||
+        asset.name.toLowerCase().includes(query),
+    );
+  }, [allSendAssets, assetSearch, assetNetworkFilter]);
+
   const selectedToken =
-    liveAssets.find((token) => token.key === selectedTokenKey) ?? liveAssets[0];
+    allSendAssets.find((asset) => asset.key === selectedTokenKey) ??
+    allSendAssets.find((asset) => asset.balance !== undefined && asset.balance > BigInt(0)) ??
+    allSendAssets[0];
+
+  // Lazily fetch the balance of whichever catalog token is selected so users
+  // can send any supported coin, not just discovered holdings.
+  const selectedErc20Balance = useReadContract({
+    address:
+      selectedToken && !selectedToken.isNative && !selectedToken.isSolana && selectedToken.address
+        ? selectedToken.address
+        : undefined,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: balanceAddress ? [balanceAddress] : undefined,
+    chainId: selectedToken?.chainId,
+    query: {
+      enabled: Boolean(
+        balanceAddress &&
+          selectedToken &&
+          !selectedToken.isNative &&
+          !selectedToken.isSolana &&
+          selectedToken.address &&
+          selectedToken.balance === undefined,
+      ),
+      refetchInterval: 12_000,
+    },
+  });
+
   const amountValue = selectedToken ? parseTokenAmount(amount, selectedToken.decimals) : null;
-  const destination = isAddress(destinationAddress) ? getAddress(destinationAddress) : undefined;
-  const destinationLooksSolana =
-    !destination && destinationAddress.trim().length > 0 && isSolanaAddress(destinationAddress);
-  const tokenBalance = selectedToken?.balance;
+  const isSolanaSend = selectedToken?.isSolana === true || selectedToken?.chainId === SOLANA_CHAIN_ID;
+  const evmDestination =
+    !isSolanaSend && isAddress(destinationAddress) ? getAddress(destinationAddress) : undefined;
+  const solanaDestination =
+    isSolanaSend && isSolanaAddress(destinationAddress) ? destinationAddress.trim() : undefined;
+  const destinationLooksValid = isSolanaSend ? Boolean(solanaDestination) : Boolean(evmDestination);
+  const tokenBalance =
+    selectedToken?.balance ??
+    (typeof selectedErc20Balance.data === "bigint" ? selectedErc20Balance.data : undefined);
   const balanceKnown = Boolean(selectedToken && typeof tokenBalance === "bigint");
   const wagmiSessionMatches =
     Boolean(isConnected && address && walletAddress && address.toLowerCase() === walletAddress.toLowerCase());
@@ -368,14 +637,18 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
   const validForm = Boolean(
     walletSessionConnected &&
     selectedToken &&
-    destination &&
+    destinationLooksValid &&
     amountIsPositive &&
     balanceKnown &&
     !insufficientBalance &&
     (selectedToken.isNative || selectedToken.address),
   );
+  const solanaSendBlocked = isSolanaSend;
   const sendChainId = selectedToken?.chainId ?? base.id;
-  const sendChainName = SEND_CHAINS.find((chain) => chain.id === sendChainId)?.name ?? "this network";
+  const sendChainName =
+    ALL_SEND_CHAINS.find((chain) => chain.id === sendChainId)?.name ?? "this network";
+  const sendChainSymbol =
+    ALL_SEND_CHAINS.find((chain) => chain.id === sendChainId)?.symbol ?? "ETH";
   const estimateReady = Boolean(
     screen === "review" &&
     validForm &&
@@ -385,16 +658,16 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
   );
 
   const transferData =
-    selectedToken && !selectedToken.isNative && destination && amountValue !== null
+    selectedToken && !selectedToken.isNative && evmDestination && amountValue !== null
       ? encodeFunctionData({
           abi: erc20Abi,
           functionName: "transfer",
-          args: [destination, amountValue],
+          args: [evmDestination, amountValue],
         })
       : undefined;
   const gasEstimate = useEstimateGas({
     account: address,
-    to: selectedToken?.isNative ? destination : selectedToken?.address,
+    to: selectedToken?.isNative ? evmDestination : (selectedToken?.address ?? undefined),
     value: selectedToken?.isNative ? amountValue ?? undefined : undefined,
     data: selectedToken && !selectedToken.isNative ? transferData : undefined,
     chainId: sendChainId,
@@ -490,8 +763,12 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
 
   const handleSend = async () => {
     setSendError("");
-    if (!walletSessionConnected || !selectedToken || !destination || amountValue === null || !validForm) {
+    if (!walletSessionConnected || !selectedToken || !destinationLooksValid || amountValue === null || !validForm) {
       setSendError("Check the destination, amount, and available balance before continuing.");
+      return;
+    }
+    if (solanaSendBlocked || !evmDestination) {
+      setSendError("Solana transfers are not yet supported. Please send an EVM asset instead.");
       return;
     }
     try {
@@ -500,8 +777,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         return;
       }
       if (chainId !== sendChainId) {
-        setSendError(`Switch your connected wallet to ${sendChainName} before sending.`);
-        return;
+        await switchChainAsync({ chainId: sendChainId });
       }
       if (gasEstimate.data === undefined || gasPrice.data === undefined) {
         setSendError("A network fee estimate is required before sending.");
@@ -522,7 +798,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
       let hash: Hash;
       if (selectedToken.isNative) {
         hash = await sendTransactionAsync({
-          to: destination,
+          to: evmDestination,
           value: amountValue,
           chainId: sendChainId,
         });
@@ -532,7 +808,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           address: selectedToken.address,
           abi: erc20Abi,
           functionName: "transfer",
-          args: [destination, amountValue],
+          args: [evmDestination, amountValue],
           chainId: sendChainId,
         });
       }
@@ -544,6 +820,27 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
       setSendError(error instanceof Error ? error.message : "Transaction failed. Please try again.");
     }
   };
+
+  const backButton = (
+    <button
+      aria-label={
+        screen === "methods" || screen === "success"
+          ? "Close Send Crypto"
+          : screen === "review"
+            ? "Back to on-chain send"
+            : "Back to select method"
+      }
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+      onClick={() => {
+        if (screen === "methods" || screen === "success") onClose();
+        else if (screen === "review") setScreen("onchain");
+        else returnToMethods();
+      }}
+      type="button"
+    >
+      <ArrowLeft aria-hidden="true" size={19} />
+    </button>
+  );
 
   return (
     <div
@@ -558,35 +855,19 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
         className="send-modal-sheet relative min-h-dvh w-full max-w-lg border border-[#1e293b] bg-[#0d1527] p-5 pb-10 shadow-[0_24px_100px_rgba(0,0,0,0.55)] sm:min-h-0 sm:rounded-3xl sm:p-7"
         role="dialog"
       >
-        <button
-          aria-label={
-            screen === "methods" || screen === "success"
-              ? "Close Send Crypto"
-              : screen === "review"
-                ? "Back to on-chain send"
-                : "Back to select method"
-          }
-          className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-          onClick={() => {
-            if (screen === "methods" || screen === "success") onClose();
-            else if (screen === "review") setScreen("onchain");
-            else returnToMethods();
-          }}
-          type="button"
-        >
-          <ArrowLeft aria-hidden="true" size={19} />
-        </button>
-
         <div className="send-modal-view" key={screen}>
           {screen === "methods" && (
             <>
-              <div className="mb-7 pr-12">
-                <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl" id="send-modal-title">
-                  Select method
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
-                  Choose how you would like to send your crypto.
-                </p>
+              <div className="mb-7 flex items-center gap-3">
+                {backButton}
+                <div className="min-w-0">
+                  <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl" id="send-modal-title">
+                    Select method
+                  </h2>
+                  <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
+                    Choose how you would like to send your crypto.
+                  </p>
+                </div>
               </div>
               <div className="space-y-3">
                 <button
@@ -657,8 +938,9 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           )}
 
           {(screen === "internal" || screen === "onchain") && (
-            <div className="mb-7 pr-12">
-              <h2 className="pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
+            <div className="mb-7 flex items-center gap-3">
+              {backButton}
+              <h2 className="min-w-0 pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
                 {screen === "internal" ? "Send to RTR users" : "On-Chain Send"}
               </h2>
             </div>
@@ -696,42 +978,160 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                     Refresh
                   </button>
                 </div>
-                <select
-                  aria-busy={assetListLoading || assetBalanceLoading}
-                  className="w-full rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 text-sm text-white outline-none transition-colors focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6] disabled:cursor-not-allowed disabled:opacity-60"
-                  disabled={!liveAssets.length}
-                  id="send-asset"
-                  onChange={(event) => {
-                    setSelectedTokenKey(event.target.value);
-                    setAmount("");
-                    setSendError("");
+                <button
+                  aria-busy={catalogQuery.isLoading}
+                  className="flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 text-left transition-colors hover:border-[#3b82f6] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3b82f6]"
+                  onClick={() => {
+                    setAssetPickerOpen(true);
+                    setAssetSearch("");
+                    setAssetNetworkFilter("all");
+                    setVisibleAssetCount(60);
                   }}
-                  value={selectedToken?.key ?? ""}
+                  type="button"
                 >
-                  {liveAssets.length ? (
-                    liveAssets.map((token) => (
-                      <option key={token.key} value={token.key}>
-                        {token.symbol} — {formatTokenAmount(token.balance, token.decimals)}
-                      </option>
-                    ))
+                  {selectedToken ? (
+                    <>
+                      <AssetIcon logoURI={selectedToken.logoURI} symbol={selectedToken.symbol} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold text-white">{selectedToken.symbol}</span>
+                          <span className="shrink-0 rounded-md border border-[#1e293b] bg-[#0d1527] px-1.5 py-0.5 text-[10px] font-medium text-[#94a3b8]">
+                            {ALL_SEND_CHAINS.find((chain) => chain.id === selectedToken.chainId)?.name ?? "Network"}
+                          </span>
+                        </span>
+                        <span className="block truncate text-[11px] text-[#94a3b8]">{selectedToken.name}</span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-xs font-semibold text-white">
+                          {tokenBalance !== undefined
+                            ? `${formatTokenAmount(tokenBalance, selectedToken.decimals)} ${selectedToken.symbol}`
+                            : "—"}
+                        </span>
+                        <span className="block text-[10px] text-[#64748b]">Available</span>
+                      </span>
+                    </>
                   ) : (
-                    <option value="">
-                      {assetListLoading || assetBalanceLoading
-                        ? "Loading wallet assets..."
-                        : "Select an asset"}
-                    </option>
+                    <span className="text-sm text-[#94a3b8]">
+                      {walletSessionConnected ? "Select an asset" : "Connect a wallet to send"}
+                    </span>
                   )}
-                </select>
+                  <ChevronRight aria-hidden="true" className="shrink-0 text-slate-500" size={18} />
+                </button>
+                {assetPickerOpen && (
+                  <div className="absolute inset-0 z-20 flex flex-col rounded-3xl bg-[#0d1527]">
+                    <div className="flex items-center gap-3 border-b border-[#1e293b] p-4">
+                      <button
+                        aria-label="Back to send form"
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white"
+                        onClick={() => setAssetPickerOpen(false)}
+                        type="button"
+                      >
+                        <ArrowLeft aria-hidden="true" size={18} />
+                      </button>
+                      <h3 className="text-base font-bold text-white">Select asset</h3>
+                    </div>
+                    <div className="border-b border-[#1e293b] p-4">
+                      <div className="flex items-center gap-2 rounded-xl border border-[#1e293b] bg-[#16223f] px-3 py-2.5">
+                        <Search aria-hidden="true" className="text-slate-500" size={16} />
+                        <input
+                          autoFocus
+                          className="w-full bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
+                          onChange={(event) => {
+                            setAssetSearch(event.target.value);
+                            setVisibleAssetCount(60);
+                          }}
+                          placeholder="Search coins across all networks"
+                          type="text"
+                          value={assetSearch}
+                        />
+                      </div>
+                      <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        <button
+                          className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${assetNetworkFilter === "all" ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#1e293b] bg-[#16223f] text-[#94a3b8] hover:border-[#3b82f6]"}`}
+                          onClick={() => { setAssetNetworkFilter("all"); setVisibleAssetCount(60); }}
+                          type="button"
+                        >
+                          All Networks
+                        </button>
+                        {ALL_SEND_CHAINS.map((chain) => (
+                          <button
+                            className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${assetNetworkFilter === chain.id ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#1e293b] bg-[#16223f] text-[#94a3b8] hover:border-[#3b82f6]"}`}
+                            key={chain.id}
+                            onClick={() => { setAssetNetworkFilter(chain.id); setVisibleAssetCount(60); }}
+                            type="button"
+                          >
+                            {chain.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className="flex-1 overflow-y-auto p-2"
+                      onScroll={(event) => {
+                        const el = event.currentTarget;
+                        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+                          setVisibleAssetCount((count) => Math.min(count + 60, filteredPickerAssets.length));
+                        }
+                      }}
+                    >
+                      {catalogQuery.isLoading && allSendAssets.length <= SEND_CHAINS.length + 1 ? (
+                        <p className="py-10 text-center text-sm text-[#94a3b8]">Loading assets...</p>
+                      ) : filteredPickerAssets.length ? (
+                        <>
+                          {filteredPickerAssets.slice(0, visibleAssetCount).map((asset) => {
+                            const isSelected = selectedToken?.key === asset.key;
+                            return (
+                              <button
+                                className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[#16223f] ${isSelected ? "bg-[#16223f]" : ""}`}
+                                key={asset.key}
+                                onClick={() => {
+                                  setSelectedTokenKey(asset.key);
+                                  setAmount("");
+                                  setSendError("");
+                                  setAssetPickerOpen(false);
+                                }}
+                                type="button"
+                              >
+                                <AssetIcon logoURI={asset.logoURI} symbol={asset.symbol} />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-bold text-white">{asset.symbol}</span>
+                                    <span className="shrink-0 rounded-md border border-[#1e293b] bg-[#0d1527] px-1.5 py-0.5 text-[10px] font-medium text-[#94a3b8]">
+                                      {ALL_SEND_CHAINS.find((chain) => chain.id === asset.chainId)?.name ?? "Network"}
+                                    </span>
+                                  </span>
+                                  <span className="block truncate text-[11px] text-[#94a3b8]">{asset.name}</span>
+                                </span>
+                                {asset.balance !== undefined && asset.balance > BigInt(0) && (
+                                  <span className="shrink-0 text-right text-xs text-[#94a3b8]">
+                                    {formatTokenAmount(asset.balance, asset.decimals)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                          {visibleAssetCount < filteredPickerAssets.length && (
+                            <p className="py-2 text-center text-[11px] text-[#64748b]">
+                              Scroll for more assets…
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="py-10 text-center text-sm text-[#94a3b8]">
+                          {assetSearch.trim() ? "No assets match that search." : "No assets available."}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {assetListError && (
                   <p className="mt-2 text-xs text-red-300" role="alert">{assetListError}</p>
                 )}
-                {!assetListLoading && !assetListError && !assetBalanceLoading && !assetBalanceError && !liveAssets.length && (
+                {!assetListLoading && !assetListError && !liveAssets.length && (
                   <p className="mt-2 text-xs text-[#94a3b8]">
-                    {walletSessionConnected && isBaseNetwork
-                      ? "No positive-balance Base assets found for the connected wallet."
-                      : walletSessionConnected
-                        ? "Switch to Base to view assets available for sending."
-                        : "Connect a wallet to scan for assets."}
+                    {walletSessionConnected
+                      ? "No token balances detected yet — browse the full multi-chain catalog below."
+                      : "Connect a wallet to send crypto."}
                   </p>
                 )}
                 {assetBalanceError && (
@@ -741,21 +1141,56 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                 )}
               </div>
 
+              {selectedToken && (
+                <p className="-mt-2 text-xs text-[#94a3b8]">
+                  Sending <span className="font-semibold text-white">{selectedToken.symbol}</span> via{" "}
+                  <span className="font-semibold text-white">
+                    {ALL_SEND_CHAINS.find((chain) => chain.id === selectedToken.chainId)?.name ?? "Network"}
+                  </span>
+                </p>
+              )}
+
               <div>
                 <label className="mb-2 block text-sm font-medium text-[#94a3b8]" htmlFor="send-destination">
                   Destination address
                 </label>
-                <input
-                  autoComplete="off"
-                  className="w-full rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 font-mono text-sm text-white outline-none transition-colors placeholder:text-slate-500 focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]"
-                  id="send-destination"
-                  onChange={(event) => setDestinationAddress(event.target.value.trim())}
-                  placeholder="Enter destination wallet address"
-                  spellCheck={false}
-                  value={destinationAddress}
-                />
-                {destinationAddress && !destination && (
-                  <p className="mt-2 text-xs text-red-300">Enter a valid wallet address.</p>
+                <div className="relative">
+                  <input
+                    autoComplete="off"
+                    className="w-full rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 pr-20 font-mono text-sm text-white outline-none transition-colors placeholder:text-slate-500 focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]"
+                    id="send-destination"
+                    onChange={(event) => setDestinationAddress(event.target.value.trim())}
+                    placeholder={isSolanaSend ? "Enter Solana wallet address" : "Enter destination wallet address (0x…)"}
+                    spellCheck={false}
+                    value={destinationAddress}
+                  />
+                  <button
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg border border-[#1e293b] bg-[#0d1527] px-2.5 py-1.5 text-[11px] font-bold text-blue-300 transition-colors hover:border-[#3b82f6] hover:text-white"
+                    onClick={async () => {
+                      try {
+                        const text = await navigator.clipboard.readText();
+                        if (text) setDestinationAddress(text.trim());
+                      } catch {
+                        setSendError("Clipboard access was denied. Paste the address manually.");
+                      }
+                    }}
+                    type="button"
+                  >
+                    <span className="flex items-center gap-1">
+                      <ClipboardPaste aria-hidden="true" size={12} />
+                      Paste
+                    </span>
+                  </button>
+                </div>
+                {destinationAddress && !destinationLooksValid && (
+                  <p className="mt-2 text-xs text-red-300">
+                    {isSolanaSend ? "Enter a valid Solana address." : "Enter a valid 0x wallet address."}
+                  </p>
+                )}
+                {isSolanaSend && destinationLooksValid && (
+                  <p className="mt-2 text-xs text-amber-300/90">
+                    Solana transfers are not yet supported — select an EVM asset to send.
+                  </p>
                 )}
               </div>
 
@@ -812,7 +1247,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
 
               <button
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#3b82f6] px-4 py-3.5 font-bold text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!validForm}
+                disabled={!validForm || solanaSendBlocked}
                 onClick={openReview}
                 type="button"
               >
@@ -824,8 +1259,9 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
 
           {screen === "review" && (
             <>
-              <div className="mb-6 pr-12">
-                <h2 className="pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
+              <div className="mb-6 flex items-center gap-3">
+                {backButton}
+                <h2 className="min-w-0 pt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl" id="send-modal-title">
                   Review transfer
                 </h2>
               </div>
@@ -846,7 +1282,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                       {gasEstimate.isFetching || gasPrice.isFetching
                         ? "Estimating..."
                         : estimatedFee !== undefined
-                          ? `${conciseAmount(estimatedFee, 18, 8)} ETH`
+                          ? `${conciseAmount(estimatedFee, 18, 8)} ${sendChainSymbol}`
                           : "Unavailable"}
                     </span>
                   </div>
@@ -869,15 +1305,15 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                     Connect
                   </button>
                 </div>
-              ) : chainId !== base.id ? (
+              ) : chainId !== sendChainId ? (
                 <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-200">
-                  <span>Switch your connected wallet to Base to estimate fees and continue.</span>
+                  <span>Switch your connected wallet to {sendChainName} to estimate fees and continue.</span>
                   <button
                     className="shrink-0 rounded-lg border border-amber-200/30 px-3 py-1.5 text-xs font-semibold hover:bg-amber-200/10 disabled:opacity-50"
                     disabled={isSwitchingChain}
                     onClick={() => {
-                      void switchChainAsync({ chainId: base.id }).catch((error: unknown) => {
-                        setSendError(error instanceof Error ? error.message : "Unable to switch to Base.");
+                      void switchChainAsync({ chainId: sendChainId }).catch((error: unknown) => {
+                        setSendError(error instanceof Error ? error.message : `Unable to switch to ${sendChainName}.`);
                       });
                     }}
                     type="button"
@@ -929,13 +1365,16 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
           )}
 
           {screen === "success" && (
-            <div className="py-8 text-center">
+            <div className="py-6 text-center">
+              <div className="mb-4 flex items-center gap-3">
+                {backButton}
+              </div>
               <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
                 <CheckCircle2 aria-hidden="true" size={34} />
               </div>
               <h2 className="text-xl font-bold text-white" id="send-modal-title">Transaction submitted</h2>
               <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
-                Your transfer has been submitted to the Base network.
+                Your transfer has been submitted to the {sendChainName} network.
               </p>
               {transactionHash && (
                 <p className="mt-4 break-all rounded-xl border border-[#1e293b] bg-[#16223f] p-3 font-mono text-xs text-[#94a3b8]">
@@ -952,6 +1391,16 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
             </div>
           )}
         </div>
+        {walletSessionConnected &&
+          balanceAddress &&
+          SEND_CHAINS.map((chain) => (
+            <ChainNativeProbe
+              address={balanceAddress}
+              chainId={chain.id}
+              key={chain.id}
+              onResult={handleNativeProbeResult}
+            />
+          ))}
         <style>{`
           @keyframes sendModalViewIn {
             from { opacity: 0; transform: translateY(6px); }

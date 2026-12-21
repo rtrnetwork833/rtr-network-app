@@ -74,12 +74,12 @@ type ModalView = "convert" | "history";
 type TokenSide = "spend" | "receive";
 
 const SUPPORTED_CHAINS = [
-  { id: base.id, name: "Base", wagmi: base },
-  { id: mainnet.id, name: "Ethereum", wagmi: mainnet },
-  { id: bsc.id, name: "BNB Chain", wagmi: bsc },
-  { id: polygon.id, name: "Polygon", wagmi: polygon },
-  { id: arbitrum.id, name: "Arbitrum", wagmi: arbitrum },
-  { id: optimism.id, name: "Optimism", wagmi: optimism },
+  { id: base.id, name: "Base", wagmi: base, nativeSymbol: "ETH" },
+  { id: mainnet.id, name: "Ethereum", wagmi: mainnet, nativeSymbol: "ETH" },
+  { id: bsc.id, name: "BNB Chain", wagmi: bsc, nativeSymbol: "BNB" },
+  { id: polygon.id, name: "Polygon", wagmi: polygon, nativeSymbol: "POL" },
+  { id: arbitrum.id, name: "Arbitrum", wagmi: arbitrum, nativeSymbol: "ETH" },
+  { id: optimism.id, name: "Optimism", wagmi: optimism, nativeSymbol: "ETH" },
 ] as const;
 
 const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
@@ -170,6 +170,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
   const [toChainId, setToChainId] = useState<number>(base.id);
   const [chainPicker, setChainPicker] = useState<"from" | "to" | null>(null);
   const [selectorSide, setSelectorSide] = useState<TokenSide | null>(null);
+  const [networkFilter, setNetworkFilter] = useState<"all" | number>("all");
   const [search, setSearch] = useState("");
   const [visibleTokenCount, setVisibleTokenCount] = useState(60);
   const [tokensByChain, setTokensByChain] = useState<Record<number, LifiToken[]>>({});
@@ -225,6 +226,21 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
             parsed[chain.id] = list.filter(
               (token) => token && typeof token.address === "string" && typeof token.symbol === "string",
             );
+            // Guarantee the chain's native asset is always selectable even if
+            // LI.FI's token list is still loading or omits it.
+            const hasNative = parsed[chain.id].some((token) => isNativeToken(token.address));
+            if (!hasNative) {
+              parsed[chain.id] = [
+                {
+                  address: NATIVE_ADDRESS,
+                  chainId: chain.id,
+                  symbol: chain.nativeSymbol,
+                  name: `${chain.name} Native`,
+                  decimals: 18,
+                },
+                ...parsed[chain.id],
+              ];
+            }
           }
           setTokensByChain(parsed);
         }
@@ -442,12 +458,23 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     (allowanceRaw === undefined || allowanceRaw < BigInt(fromAmountRaw));
 
   // Token list for the side currently open in the selector, blue-chip sorted.
+  // Search always spans every supported chain; the network pills only narrow
+  // the browse (non-search) view.
   const sideChainTokens = selectorSide === "spend" ? fromChainTokens : toChainTokens;
+  const allChainTokens = useMemo(
+    () => SUPPORTED_CHAINS.flatMap((chain) => tokensByChain[chain.id] ?? []),
+    [tokensByChain],
+  );
   const filteredTokens = useMemo(() => {
     const query = search.trim().toLowerCase();
+    const pool = query
+      ? allChainTokens
+      : networkFilter === "all"
+        ? sideChainTokens
+        : (tokensByChain[networkFilter] ?? []);
     const filtered = !query
-      ? sideChainTokens
-      : sideChainTokens.filter(
+      ? pool
+      : pool.filter(
           (token) =>
             token.symbol.toLowerCase().includes(query) ||
             token.name.toLowerCase().includes(query) ||
@@ -457,24 +484,35 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
       const rankDiff = swapTokenRank(a) - swapTokenRank(b);
       return rankDiff !== 0 ? rankDiff : a.symbol.localeCompare(b.symbol);
     });
-  }, [sideChainTokens, search]);
+  }, [sideChainTokens, allChainTokens, tokensByChain, search, networkFilter]);
 
   // Scroll-batching: render 60 at a time, +60 near the bottom of the list.
   useEffect(() => {
     setVisibleTokenCount(60);
-  }, [selectorSide, search, fromChainId, toChainId]);
+  }, [selectorSide, search, networkFilter, fromChainId, toChainId]);
 
   const selectToken = (side: TokenSide, token: LifiToken) => {
-    const sameAsset = (a?: LifiToken) =>
-      a !== undefined &&
-      a.chainId === token.chainId &&
-      a.address.toLowerCase() === token.address.toLowerCase();
+    // Picking a token from another network switches that side's chain too.
     if (side === "spend") {
+      if (token.chainId !== fromChainId) {
+        setFromChainId(token.chainId);
+        setFromToken(undefined);
+      }
       setFromToken(token);
-      if (sameAsset(toToken)) setToToken(undefined);
+      if (selectedToToken?.chainId === token.chainId &&
+          selectedToToken.address.toLowerCase() === token.address.toLowerCase()) {
+        setToToken(undefined);
+      }
     } else {
+      if (token.chainId !== toChainId) {
+        setToChainId(token.chainId);
+        setToToken(undefined);
+      }
       setToToken(token);
-      if (sameAsset(fromToken)) setFromToken(undefined);
+      if (selectedFromToken?.chainId === token.chainId &&
+          selectedFromToken.address.toLowerCase() === token.address.toLowerCase()) {
+        setFromToken(undefined);
+      }
     }
     setSelectorSide(null);
     setSearch("");
@@ -640,7 +678,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   <div className="flex items-center gap-3">
                     <button
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
-                      onClick={() => { setChainPicker(null); setSelectorSide("spend"); setSearch(""); }}
+                      onClick={() => { setChainPicker(null); setSelectorSide("spend"); setSearch(""); setNetworkFilter(fromChainId); }}
                       type="button"
                     >
                       <TokenIcon token={selectedFromToken} />
@@ -714,7 +752,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   </div>
                   <button
                     className="flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
-                    onClick={() => { setChainPicker(null); setSelectorSide("receive"); setSearch(""); }}
+                    onClick={() => { setChainPicker(null); setSelectorSide("receive"); setSearch(""); setNetworkFilter(toChainId); }}
                     type="button"
                   >
                     <TokenIcon token={selectedToToken} />
@@ -867,6 +905,27 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   value={search}
                 />
               </div>
+              {!search.trim() && (
+                <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <button
+                    className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${networkFilter === "all" ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#1e293b] bg-[#16223f] text-[#94a3b8] hover:border-[#3b82f6]"}`}
+                    onClick={() => setNetworkFilter("all")}
+                    type="button"
+                  >
+                    All Networks
+                  </button>
+                  {SUPPORTED_CHAINS.map((chain) => (
+                    <button
+                      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${networkFilter === chain.id ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#1e293b] bg-[#16223f] text-[#94a3b8] hover:border-[#3b82f6]"}`}
+                      key={chain.id}
+                      onClick={() => setNetworkFilter(chain.id)}
+                      type="button"
+                    >
+                      {chain.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div
               className="flex-1 overflow-y-auto p-2"
@@ -884,9 +943,10 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
               ) : filteredTokens.length ? (
                 <>
                 {filteredTokens.slice(0, visibleTokenCount).map((token) => {
+                  const activeToken = selectorSide === "spend" ? selectedFromToken : selectedToToken;
                   const isSelected =
-                    (selectorSide === "spend" ? selectedFromToken : selectedToToken)?.address.toLowerCase() ===
-                    token.address.toLowerCase();
+                    activeToken?.chainId === token.chainId &&
+                    activeToken.address.toLowerCase() === token.address.toLowerCase();
                   return (
                     <button
                       className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[#16223f] ${isSelected ? "bg-[#16223f]" : ""}`}
@@ -896,7 +956,12 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                     >
                       <TokenIcon token={token} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold text-white">{token.symbol}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold text-white">{token.symbol}</span>
+                          <span className="shrink-0 rounded-md border border-[#1e293b] bg-[#0d1527] px-1.5 py-0.5 text-[10px] font-medium text-[#94a3b8]">
+                            {chainName(token.chainId)}
+                          </span>
+                        </span>
                         <span className="block truncate text-[11px] text-[#94a3b8]">{token.name}</span>
                       </span>
                       {token.priceUSD && Number(token.priceUSD) > 0 && (
