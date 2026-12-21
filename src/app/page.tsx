@@ -49,6 +49,7 @@ import CustomSendModal from '@/components/CustomSendModal';
 import CustomSwapModal from '@/components/CustomSwapModal';
 import CustomDepositModal from '@/components/CustomDepositModal';
 import CustomActivityLedger from '@/components/CustomActivityLedger';
+import WalletArchitectureModal from '@/components/WalletArchitectureModal';
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
 type Activation = { id: string; user_id: string; tier: string; activated_at: string; expires_at: string; status?: string };
@@ -1353,6 +1354,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
   const [showSwapModal, setShowSwapModal] = useState(false);
   const [showSendModal, setShowSendModal] = useState(false);
   const [showActivityLedger, setShowActivityLedger] = useState(false);
+  const [showWalletArchitecture, setShowWalletArchitecture] = useState(false);
   const [showWalletError, setShowWalletError] = useState(false);
   const [copiedWallet, setCopiedWallet] = useState<"evm" | "solana" | null>(null);
   const { open } = useAppKit();
@@ -1510,6 +1512,17 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
               </button>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setShowWalletArchitecture(true)}
+            className="border-t border-[#1e293b]/80 pt-3 mt-3 text-xs text-[#94a3b8] hover:text-blue-400 flex items-center justify-between w-full transition-colors"
+          >
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck size={13} aria-hidden="true" />
+              Non-Custodial Wallet &amp; Custody Disclosure
+            </span>
+            <span aria-hidden="true">→</span>
+          </button>
         </div>
       </div>
 
@@ -1613,6 +1626,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
       {showSwapModal && <CustomSwapModal activeWalletAddress={activeWalletAddress} onClose={() => setShowSwapModal(false)} />}
       {showSendModal && <CustomSendModal onClose={() => setShowSendModal(false)} />}
       {showActivityLedger && <CustomActivityLedger activeWalletAddress={activeWalletAddress} onClose={() => setShowActivityLedger(false)} />}
+      {showWalletArchitecture && <WalletArchitectureModal onClose={() => setShowWalletArchitecture(false)} />}
       
       {/* Wallet Connection Error Modal */}
       {showWalletError && (
