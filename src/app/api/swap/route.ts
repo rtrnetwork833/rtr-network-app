@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 const LIFI_BASE_URL = "https://li.quest/v1";
-const ALLOWED_CHAIN_IDS = new Set([1, 8453, 56, 137, 42161, 10]); // ETH, Base, BNB, Polygon, Arbitrum, Optimism
+// ETH, Base, BNB, Polygon, Arbitrum, Optimism + Solana (mainnet CAIP-2 id)
+const ALLOWED_CHAIN_IDS = new Set([1, 8453, 56, 137, 42161, 10, 1151111081099710]);
 const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 const NATIVE_ADDRESSES = new Set([
   "0x0000000000000000000000000000000000000000",
@@ -70,7 +71,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unsupported chain for swap quote." }, { status: 400 });
     }
     const isNative = (value: string) => NATIVE_ADDRESSES.has(value.toLowerCase());
+    const isEvmChain = (value: number) => value !== 1151111081099710;
     if (
+      !isEvmChain(fromChain) ||
+      !isEvmChain(toChain) ||
       (!isNative(fromToken) && !EVM_ADDRESS_PATTERN.test(fromToken)) ||
       (!isNative(toToken) && !EVM_ADDRESS_PATTERN.test(toToken)) ||
       !EVM_ADDRESS_PATTERN.test(fromAddress) ||
