@@ -9,6 +9,44 @@ const NATIVE_ADDRESSES = new Set([
   "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 ]);
 
+// Blue-chip assets always surface ahead of niche/vault tokens.
+const BLUE_CHIP_ORDER = [
+  "ETH", "USDT", "USDC", "BNB", "SOL", "POL", "WBTC", "CBBTC", "BTCB", "BTC",
+  "LINK", "UNI", "AAVE", "ARB", "OP", "SHIB", "PEPE", "BONK", "JUP", "RENDER",
+  "RNDR", "DOGE", "XRP", "ADA", "AVAX", "DOT", "MATIC", "LTC", "BCH", "NEAR",
+  "APT", "SUI", "SEI", "TIA", "INJ", "FET", "GRT", "IMX", "LDO", "CRV",
+  "MKR", "SNX", "COMP", "SUSHI", "ENS", "WIF", "FLOKI", "TON", "TRX", "XLM",
+  "HBAR", "VET", "ICP", "FIL", "ETC", "ALGO", "THETA", "EGLD", "KAVA", "OSMO",
+  "JUNO", "SAND", "MANA", "AXS", "GALA", "CHZ", "CAKE", "RUNE", "KSM", "XTZ",
+  "EOS", "DAI", "FDUSD", "TUSD", "PYUSD", "USDE", "USD1", "USDS", "GHO", "FRAX",
+];
+
+function blueChipRank(token: { symbol?: unknown }) {
+  const symbol = String(token.symbol ?? "").toUpperCase();
+  const index = BLUE_CHIP_ORDER.indexOf(symbol);
+  return index === -1 ? BLUE_CHIP_ORDER.length : index;
+}
+
+function slimToken(token: Record<string, unknown>) {
+  return {
+    address: token.address,
+    chainId: token.chainId,
+    symbol: token.symbol,
+    name: token.name,
+    decimals: token.decimals,
+    logoURI: token.logoURI,
+    priceUSD: token.priceUSD,
+  };
+}
+
+function sortTokensBlueChip<T extends { symbol?: unknown; name?: unknown }>(list: T[]) {
+  return [...list].sort((a, b) => {
+    const rankDiff = blueChipRank(a) - blueChipRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return String(a.symbol ?? "").localeCompare(String(b.symbol ?? ""));
+  });
+}
+
 function lifiHeaders() {
   const headers: Record<string, string> = { Accept: "application/json" };
   const apiKey = process.env.LIFI_API_KEY?.trim();
@@ -223,10 +261,55 @@ export async function GET(request: Request) {
     return NextResponse.json({ coins });
   }
 
-  // Default action: token lists per chain (LI.FI /tokens)
+  // Catalog mode: ?catalog=1 returns EVERY valid token across the requested
+  // chains as one flat, field-stripped, blue-chip-sorted array. Clients group
+  // and batch-render it themselves — nothing is arbitrarily capped here.
+  if (searchParams.get("catalog")) {
+    const chainIds = parseChainIds(searchParams.get("chains"));
+    if (!chainIds.length) {
+      return NextResponse.json({ error: "No supported chains requested." }, { status: 400 });
+    }
+    const result = await fetchLifiJson("/tokens", { chains: chainIds.join(",") });
+    if ("error" in result) return result.error;
+    const rawTokens = result.data?.tokens;
+    const all: Array<Record<string, unknown>> = [];
+    if (rawTokens && typeof rawTokens === "object") {
+      for (const list of Object.values(rawTokens)) {
+        if (Array.isArray(list)) all.push(...(list as Array<Record<string, unknown>>));
+      }
+    }
+    const valid = all.filter(
+      (token) =>
+        typeof token.address === "string" &&
+        typeof token.symbol === "string" &&
+        token.symbol.trim().length > 0,
+    );
+    return NextResponse.json({ coins: sortTokensBlueChip(valid).map(slimToken) });
+  }
+
+  // Default action: full per-chain token lists (LI.FI /tokens), stripped to
+  // essential fields and blue-chip sorted so majors always surface first.
   const chainIds = parseChainIds(searchParams.get("chains"));
   if (!chainIds.length) {
     return NextResponse.json({ error: "No supported chains requested." }, { status: 400 });
   }
-  return fetchLifi("/tokens", { chains: chainIds.join(",") });
+  const result = await fetchLifiJson("/tokens", { chains: chainIds.join(",") });
+  if ("error" in result) return result.error;
+
+  const rawTokens = result.data?.tokens;
+  const tokens: Record<string, unknown[]> = {};
+  if (rawTokens && typeof rawTokens === "object") {
+    for (const [chainKey, list] of Object.entries(rawTokens)) {
+      if (!Array.isArray(list)) continue;
+      tokens[chainKey] = sortTokensBlueChip(
+        (list as Array<Record<string, unknown>>).filter(
+          (token) =>
+            typeof token.address === "string" &&
+            typeof token.symbol === "string" &&
+            token.symbol.trim().length > 0,
+        ),
+      ).map(slimToken);
+    }
+  }
+  return NextResponse.json({ tokens });
 }

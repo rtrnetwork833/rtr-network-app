@@ -21,6 +21,7 @@ import {
 import {
   ArrowDownUp,
   ArrowLeft,
+  Check,
   ChevronDown,
   LoaderCircle,
   Search,
@@ -82,6 +83,19 @@ const SUPPORTED_CHAINS = [
 ] as const;
 
 const NATIVE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+// Blue-chip assets always surface ahead of niche/vault tokens in selectors.
+const SWAP_BLUE_CHIP_ORDER = [
+  "ETH", "USDT", "USDC", "BNB", "SOL", "POL", "WBTC", "CBBTC", "BTCB", "BTC",
+  "LINK", "UNI", "AAVE", "ARB", "OP", "SHIB", "PEPE", "BONK", "JUP", "RENDER",
+  "RNDR", "DOGE", "XRP", "ADA", "AVAX", "DOT", "MATIC", "LTC", "BCH", "DAI",
+  "FDUSD", "PYUSD", "USDE", "USDS", "GHO", "FRAX",
+];
+
+function swapTokenRank(token: LifiToken) {
+  const index = SWAP_BLUE_CHIP_ORDER.indexOf(token.symbol.toUpperCase());
+  return index === -1 ? SWAP_BLUE_CHIP_ORDER.length : index;
+}
 const ERC20_ABI = [
   {
     name: "allowance",
@@ -152,9 +166,12 @@ function TokenIcon({ token }: { token?: LifiToken }) {
 
 export default function CustomSwapModal({ activeWalletAddress, onClose }: CustomSwapModalProps) {
   const [view, setView] = useState<ModalView>("convert");
-  const [selectedChainId, setSelectedChainId] = useState<number>(base.id);
+  const [fromChainId, setFromChainId] = useState<number>(base.id);
+  const [toChainId, setToChainId] = useState<number>(base.id);
+  const [chainPicker, setChainPicker] = useState<"from" | "to" | null>(null);
   const [selectorSide, setSelectorSide] = useState<TokenSide | null>(null);
   const [search, setSearch] = useState("");
+  const [visibleTokenCount, setVisibleTokenCount] = useState(60);
   const [tokensByChain, setTokensByChain] = useState<Record<number, LifiToken[]>>({});
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokenLoadError, setTokenLoadError] = useState("");
@@ -236,44 +253,40 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onClose, selectorSide]);
 
-  const chainTokens = useMemo(
-    () => tokensByChain[selectedChainId] ?? [],
-    [tokensByChain, selectedChainId],
+  const fromChainTokens = useMemo(
+    () => tokensByChain[fromChainId] ?? [],
+    [tokensByChain, fromChainId],
+  );
+  const toChainTokens = useMemo(
+    () => tokensByChain[toChainId] ?? [],
+    [tokensByChain, toChainId],
   );
 
   const selectedFromToken = useMemo(() => {
-    if (fromToken && fromToken.chainId === selectedChainId) return fromToken;
+    if (fromToken && fromToken.chainId === fromChainId) return fromToken;
     return (
-      chainTokens.find((t) => isNativeToken(t.address)) ??
-      chainTokens.find((t) => t.symbol === "USDC") ??
-      chainTokens[0]
+      fromChainTokens.find((t) => isNativeToken(t.address)) ??
+      fromChainTokens.find((t) => t.symbol === "USDC") ??
+      fromChainTokens[0]
     );
-  }, [chainTokens, fromToken, selectedChainId]);
+  }, [fromChainTokens, fromToken, fromChainId]);
 
   const selectedToToken = useMemo(() => {
-    if (
-      toToken &&
-      toToken.chainId === selectedChainId &&
-      toToken.address.toLowerCase() !== selectedFromToken?.address.toLowerCase()
-    ) {
+    const fromKey = selectedFromToken
+      ? `${selectedFromToken.chainId}:${selectedFromToken.address.toLowerCase()}`
+      : "";
+    const isSameAsset = (token: LifiToken) =>
+      `${token.chainId}:${token.address.toLowerCase()}` === fromKey;
+    if (toToken && toToken.chainId === toChainId && !isSameAsset(toToken)) {
       return toToken;
     }
     return (
-      chainTokens.find(
-        (t) =>
-          t.symbol === "USDC" &&
-          t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
-      ) ??
-      chainTokens.find(
-        (t) =>
-          t.symbol === "USDT" &&
-          t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
-      ) ??
-      chainTokens.find(
-        (t) => t.address.toLowerCase() !== selectedFromToken?.address.toLowerCase(),
-      )
+      toChainTokens.find((t) => t.symbol === "USDC" && !isSameAsset(t)) ??
+      toChainTokens.find((t) => t.symbol === "USDT" && !isSameAsset(t)) ??
+      toChainTokens.find((t) => !isSameAsset(t)) ??
+      toChainTokens[0]
     );
-  }, [chainTokens, toToken, selectedChainId, selectedFromToken]);
+  }, [toChainTokens, toToken, toChainId, selectedFromToken]);
 
   const fromAmountNumber = Number(fromAmount);
   const amountIsValid =
@@ -290,7 +303,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
 
   const fromNativeBalance = useBalance({
     address: balanceAddress,
-    chainId: selectedChainId,
+    chainId: fromChainId,
     query: { enabled: Boolean(balanceAddress && selectedFromToken && isNativeToken(selectedFromToken.address)), refetchInterval: 15_000 },
   });
 
@@ -312,7 +325,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     ],
     functionName: "balanceOf",
     args: balanceAddress ? [balanceAddress] : undefined,
-    chainId: selectedChainId,
+    chainId: fromChainId,
     query: { enabled: Boolean(balanceAddress && fromTokenAddress), refetchInterval: 15_000 },
   });
 
@@ -358,8 +371,8 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
       try {
         const params = new URLSearchParams({
           action: "quote",
-          fromChain: String(selectedChainId),
-          toChain: String(selectedChainId),
+          fromChain: String(fromChainId),
+          toChain: String(toChainId),
           fromToken: toLifiTokenAddress(selectedFromToken),
           toToken: toLifiTokenAddress(selectedToToken),
           fromAmount: fromAmountRaw,
@@ -395,7 +408,8 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     fromAmountRaw,
     selectedFromToken,
     selectedToToken,
-    selectedChainId,
+    fromChainId,
+    toChainId,
     balanceAddress,
     insufficientBalance,
   ]);
@@ -417,7 +431,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     args: balanceAddress && approvalAddress && isAddress(approvalAddress)
       ? [balanceAddress, getAddress(approvalAddress)]
       : undefined,
-    chainId: selectedChainId,
+    chainId: fromChainId,
     query: { enabled: approvalNeeded, refetchInterval: 15_000 },
   });
 
@@ -427,25 +441,40 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     fromAmountRaw !== null &&
     (allowanceRaw === undefined || allowanceRaw < BigInt(fromAmountRaw));
 
+  // Token list for the side currently open in the selector, blue-chip sorted.
+  const sideChainTokens = selectorSide === "spend" ? fromChainTokens : toChainTokens;
   const filteredTokens = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const list = selectorSide === "spend" ? chainTokens : chainTokens;
-    if (!query) return list;
-    return list.filter(
-      (token) =>
-        token.symbol.toLowerCase().includes(query) ||
-        token.name.toLowerCase().includes(query) ||
-        token.address.toLowerCase().includes(query),
-    );
-  }, [chainTokens, search, selectorSide]);
+    const filtered = !query
+      ? sideChainTokens
+      : sideChainTokens.filter(
+          (token) =>
+            token.symbol.toLowerCase().includes(query) ||
+            token.name.toLowerCase().includes(query) ||
+            token.address.toLowerCase().includes(query),
+        );
+    return [...filtered].sort((a, b) => {
+      const rankDiff = swapTokenRank(a) - swapTokenRank(b);
+      return rankDiff !== 0 ? rankDiff : a.symbol.localeCompare(b.symbol);
+    });
+  }, [sideChainTokens, search]);
+
+  // Scroll-batching: render 60 at a time, +60 near the bottom of the list.
+  useEffect(() => {
+    setVisibleTokenCount(60);
+  }, [selectorSide, search, fromChainId, toChainId]);
 
   const selectToken = (side: TokenSide, token: LifiToken) => {
+    const sameAsset = (a?: LifiToken) =>
+      a !== undefined &&
+      a.chainId === token.chainId &&
+      a.address.toLowerCase() === token.address.toLowerCase();
     if (side === "spend") {
       setFromToken(token);
-      if (toToken && toToken.address.toLowerCase() === token.address.toLowerCase()) setToToken(undefined);
+      if (sameAsset(toToken)) setToToken(undefined);
     } else {
       setToToken(token);
-      if (fromToken && fromToken.address.toLowerCase() === token.address.toLowerCase()) setFromToken(undefined);
+      if (sameAsset(fromToken)) setFromToken(undefined);
     }
     setSelectorSide(null);
     setSearch("");
@@ -454,6 +483,8 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
   };
 
   const switchDirection = () => {
+    setFromChainId(toChainId);
+    setToChainId(fromChainId);
     setFromToken(selectedToToken);
     setToToken(selectedFromToken);
     setFromAmount("");
@@ -467,7 +498,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
       return;
     }
     const tx = quote.transactionRequest;
-    const txChainId = tx.chainId ?? selectedChainId;
+    const txChainId = tx.chainId ?? fromChainId;
     if (!tx.to || !tx.data) {
       setActionError("The provider returned an incomplete transaction. Please try again.");
       return;
@@ -524,6 +555,43 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     Boolean(quote?.transactionRequest) &&
     !executingSwap;
 
+  const backButton = (
+    <button
+      aria-label={view === "history" ? "Back to swap" : selectorSide ? "Back to assets" : "Close swap"}
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+      onClick={() => {
+        if (view === "history") setView("convert");
+        else if (selectorSide) setSelectorSide(null);
+        else onClose();
+      }}
+      type="button"
+    >
+      <ArrowLeft aria-hidden="true" size={19} />
+    </button>
+  );
+
+  const chainName = (chainId: number) =>
+    SUPPORTED_CHAINS.find((chain) => chain.id === chainId)?.name ?? "Network";
+
+  const chainPickerMenu = (activeChainId: number, onSelect: (chainId: number) => void) => (
+    <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-[#1e293b] bg-[#0d1527] p-1 shadow-2xl">
+      {SUPPORTED_CHAINS.map((chain) => (
+        <button
+          className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-[#16223f] ${chain.id === activeChainId ? "text-white" : "text-[#94a3b8]"}`}
+          key={chain.id}
+          onClick={() => {
+            onSelect(chain.id);
+            setChainPicker(null);
+          }}
+          type="button"
+        >
+          <span className="font-medium">{chain.name}</span>
+          {chain.id === activeChainId && <Check aria-hidden="true" className="text-blue-400" size={16} />}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-[#0d1527]/95 p-0 backdrop-blur-md sm:px-6 sm:pb-6"
@@ -537,68 +605,27 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
         className="swap-modal-sheet relative min-h-dvh w-full max-w-lg border border-[#1e293b] bg-[#0d1527] p-5 pb-10 shadow-[0_24px_100px_rgba(0,0,0,0.55)] sm:min-h-0 sm:rounded-3xl sm:p-7"
         role="dialog"
       >
-        {/* Top-left back arrow navigation */}
-        <button
-          aria-label={view === "history" ? "Back to swap" : selectorSide ? "Back to assets" : "Close swap"}
-          className="absolute left-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
-          onClick={() => {
-            if (view === "history") setView("convert");
-            else if (selectorSide) setSelectorSide(null);
-            else onClose();
-          }}
-          type="button"
-        >
-          <ArrowLeft aria-hidden="true" size={19} />
-        </button>
-
         <div className="swap-modal-view" key={view}>
           {view === "convert" && (
             <>
-              <div className="mb-6 pr-12">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
-                  Multi-chain swap
-                </p>
-                <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl" id="swap-modal-title">
-                  Convert assets
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
-                  Swap across Base, Ethereum, BNB Chain, Polygon, Arbitrum and Optimism via LI.FI.
-                </p>
-              </div>
-
-              {/* Network selector */}
-              <div className="mb-4">
-                <label className="mb-2 block text-sm font-medium text-[#94a3b8]" htmlFor="swap-network">
-                  Network
-                </label>
-                <div className="relative">
-                  <select
-                    className="w-full appearance-none rounded-xl border border-[#1e293b] bg-[#16223f] px-4 py-3 pr-10 text-sm font-semibold text-white outline-none transition-colors focus:border-[#3b82f6] focus:ring-1 focus:ring-[#3b82f6]"
-                    id="swap-network"
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      setSelectedChainId(next);
-                      setFromToken(undefined);
-                      setToToken(undefined);
-                      setFromAmount("");
-                      setQuote(null);
-                      setQuoteError("");
-                    }}
-                    value={selectedChainId}
-                  >
-                    {SUPPORTED_CHAINS.map((chain) => (
-                      <option key={chain.id} value={chain.id}>
-                        {chain.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
+              <div className="mb-6 flex items-center gap-3">
+                {backButton}
+                <div className="min-w-0">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">
+                    Multi-chain swap
+                  </p>
+                  <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl" id="swap-modal-title">
+                    Convert assets
+                  </h2>
+                  <p className="mt-2 text-sm leading-6 text-[#94a3b8]">
+                    Swap across Base, Ethereum, BNB Chain, Polygon, Arbitrum and Optimism via LI.FI.
+                  </p>
                 </div>
               </div>
 
-              {/* From / To token cards */}
+              {/* From / To token cards — each with its own network selector */}
               <div className="space-y-3">
-                <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
+                <div className="relative rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
                   <div className="mb-3 flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">You pay</span>
                     <span className="text-xs text-[#94a3b8]">
@@ -613,7 +640,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   <div className="flex items-center gap-3">
                     <button
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
-                      onClick={() => { setSelectorSide("spend"); setSearch(""); }}
+                      onClick={() => { setChainPicker(null); setSelectorSide("spend"); setSearch(""); }}
                       type="button"
                     >
                       <TokenIcon token={selectedFromToken} />
@@ -636,6 +663,25 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                       value={fromAmount}
                     />
                   </div>
+                  <div className="relative mt-3">
+                    <button
+                      className="flex items-center gap-2 rounded-lg border border-[#1e293b] bg-[#0d1527] px-3 py-2 text-xs transition-colors hover:border-[#3b82f6]"
+                      onClick={() => setChainPicker(chainPicker === "from" ? null : "from")}
+                      type="button"
+                    >
+                      <span className="text-[#94a3b8]">Network:</span>
+                      <span className="font-semibold text-white">{chainName(fromChainId)}</span>
+                      <ChevronDown aria-hidden="true" className="text-slate-500" size={14} />
+                    </button>
+                    {chainPicker === "from" &&
+                      chainPickerMenu(fromChainId, (chainId) => {
+                        setFromChainId(chainId);
+                        setFromToken(undefined);
+                        setFromAmount("");
+                        setQuote(null);
+                        setQuoteError("");
+                      })}
+                  </div>
                   {insufficientFunds && (
                     <p className="mt-2 text-xs font-medium text-red-400">Insufficient balance</p>
                   )}
@@ -652,7 +698,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   </button>
                 </div>
 
-                <div className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
+                <div className="relative rounded-2xl border border-[#1e293b] bg-[#16223f] p-4">
                   <div className="mb-3 flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">You receive</span>
                     <span className="text-xs text-[#94a3b8]">
@@ -668,7 +714,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   </div>
                   <button
                     className="flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#0d1527] px-3 py-2.5 text-left transition-colors hover:border-[#3b82f6]"
-                    onClick={() => { setSelectorSide("receive"); setSearch(""); }}
+                    onClick={() => { setChainPicker(null); setSelectorSide("receive"); setSearch(""); }}
                     type="button"
                   >
                     <TokenIcon token={selectedToToken} />
@@ -682,6 +728,24 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                     </span>
                     <ChevronDown aria-hidden="true" className="ml-auto shrink-0 text-slate-500" size={16} />
                   </button>
+                  <div className="relative mt-3">
+                    <button
+                      className="flex items-center gap-2 rounded-lg border border-[#1e293b] bg-[#0d1527] px-3 py-2 text-xs transition-colors hover:border-[#3b82f6]"
+                      onClick={() => setChainPicker(chainPicker === "to" ? null : "to")}
+                      type="button"
+                    >
+                      <span className="text-[#94a3b8]">Network:</span>
+                      <span className="font-semibold text-white">{chainName(toChainId)}</span>
+                      <ChevronDown aria-hidden="true" className="text-slate-500" size={14} />
+                    </button>
+                    {chainPicker === "to" &&
+                      chainPickerMenu(toChainId, (chainId) => {
+                        setToChainId(chainId);
+                        setToToken(undefined);
+                        setQuote(null);
+                        setQuoteError("");
+                      })}
+                  </div>
                 </div>
               </div>
 
@@ -734,6 +798,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
 
           {view === "history" && (
             <div className="py-6">
+              <div className="mb-4">{backButton}</div>
               <div className="mb-6 flex items-start gap-3">
                 <ShieldCheck aria-hidden="true" className="mt-1 shrink-0 text-emerald-400" size={22} />
                 <div>
@@ -803,11 +868,22 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                 />
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-2">
+            <div
+              className="flex-1 overflow-y-auto p-2"
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+                  setVisibleTokenCount((count) =>
+                    Math.min(count + 60, filteredTokens.length),
+                  );
+                }
+              }}
+            >
               {tokensLoading ? (
                 <p className="py-10 text-center text-sm text-[#94a3b8]">Loading assets...</p>
               ) : filteredTokens.length ? (
-                filteredTokens.map((token) => {
+                <>
+                {filteredTokens.slice(0, visibleTokenCount).map((token) => {
                   const isSelected =
                     (selectorSide === "spend" ? selectedFromToken : selectedToToken)?.address.toLowerCase() ===
                     token.address.toLowerCase();
@@ -830,7 +906,13 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                       )}
                     </button>
                   );
-                })
+                })}
+                {visibleTokenCount < filteredTokens.length && (
+                  <p className="py-2 text-center text-[11px] text-[#64748b]">
+                    Scroll for more assets…
+                  </p>
+                )}
+                </>
               ) : (
                 <p className="py-10 text-center text-sm text-[#94a3b8]">No supported assets match that search.</p>
               )}

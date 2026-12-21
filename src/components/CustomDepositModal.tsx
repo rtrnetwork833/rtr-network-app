@@ -64,7 +64,16 @@ interface DepositCoin {
   networks: DepositCoinNetwork[];
 }
 
-const POPULAR_COIN_ORDER = ["USDT", "USDC", "ETH", "BNB", "SOL", "POL", "WBTC", "CBBTC"];
+const POPULAR_COIN_ORDER = [
+  "USDT", "USDC", "ETH", "BNB", "SOL", "POL", "WBTC", "CBBTC", "BTCB", "BTC",
+  "LINK", "UNI", "AAVE", "ARB", "OP", "SHIB", "PEPE", "BONK", "JUP", "RENDER",
+  "RNDR", "DOGE", "XRP", "ADA", "AVAX", "DOT", "MATIC", "LTC", "BCH", "NEAR",
+  "APT", "SUI", "SEI", "TIA", "INJ", "FET", "GRT", "IMX", "LDO", "CRV",
+  "MKR", "SNX", "COMP", "SUSHI", "ENS", "WIF", "FLOKI", "TON", "TRX", "XLM",
+  "HBAR", "VET", "ICP", "FIL", "ETC", "ALGO", "THETA", "EGLD", "KAVA", "OSMO",
+  "JUNO", "SAND", "MANA", "AXS", "GALA", "CHZ", "CAKE", "RUNE", "KSM", "XTZ",
+  "EOS", "DAI", "FDUSD", "TUSD", "PYUSD", "USDE", "USD1", "USDS", "GHO", "FRAX",
+];
 const DEPOSIT_CHAINS_PARAM = "8453,1,56,137,42161,10,1151111081099710";
 
 function coreCoin(
@@ -188,7 +197,7 @@ export default function CustomDepositModal({
   const [onchainStep, setOnchainStep] = useState<"asset" | "qr">("asset");
   const [showNetworkSheet, setShowNetworkSheet] = useState(false);
   const [depositAssetQuery, setDepositAssetQuery] = useState("");
-  const [debouncedAssetQuery, setDebouncedAssetQuery] = useState("");
+  const [visibleCoinCount, setVisibleCoinCount] = useState(60);
   const [selectedCoin, setSelectedCoin] = useState<DepositCoin | null>(null);
   const [isVerifyingWallet, setIsVerifyingWallet] = useState(false);
   const [isLoggingPayment, setIsLoggingPayment] = useState(false);
@@ -213,45 +222,15 @@ export default function CustomDepositModal({
     }
   };
 
-  // Debounce the catalog search so mobile browsers never fire a request per keystroke.
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedAssetQuery(depositAssetQuery.trim());
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [depositAssetQuery]);
-
-  // Remote LI.FI search — only fires once the user types 2+ characters.
-  // CORE_DEPOSIT_COINS renders instantly regardless; this only appends extras.
-  const depositTokensQuery = useQuery({
-    queryKey: ["lifi-deposit-search", debouncedAssetQuery],
+  // Background fetch of the FULL multi-chain catalog — fires once when the
+  // on-chain view opens, never blocks the UI. Core coins render instantly.
+  const depositCatalogQuery = useQuery({
+    queryKey: ["lifi-deposit-catalog"],
     queryFn: async () => {
-      const response = await fetch(
-        `/api/swap?q=${encodeURIComponent(debouncedAssetQuery)}&chains=${DEPOSIT_CHAINS_PARAM}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw new Error("Unable to search supported coins.");
-      return response.json() as Promise<{ coins?: LifiTokenEntry[] }>;
-    },
-    enabled: view === "onchain" && debouncedAssetQuery.length >= 2,
-    staleTime: 60_000,
-    retry: 1,
-  });
-
-  const remoteDepositCoins = useMemo<DepositCoin[]>(() => {
-    const list = depositTokensQuery.data?.coins;
-    return Array.isArray(list) ? groupTokenEntries(list) : [];
-  }, [depositTokensQuery.data]);
-
-  // Background fetch of the top popular coins — fires once when the on-chain
-  // view opens, never blocks the UI, and appends below the core coins.
-  const depositPopularQuery = useQuery({
-    queryKey: ["lifi-deposit-popular"],
-    queryFn: async () => {
-      const response = await fetch(`/api/swap?top=60&chains=${DEPOSIT_CHAINS_PARAM}`, {
+      const response = await fetch(`/api/swap?catalog=1&chains=${DEPOSIT_CHAINS_PARAM}`, {
         cache: "no-store",
       });
-      if (!response.ok) throw new Error("Unable to load popular coins.");
+      if (!response.ok) throw new Error("Unable to load the coin catalog.");
       return response.json() as Promise<{ coins?: LifiTokenEntry[] }>;
     },
     enabled: view === "onchain",
@@ -259,32 +238,31 @@ export default function CustomDepositModal({
     retry: 1,
   });
 
-  const popularDepositCoins = useMemo<DepositCoin[]>(() => {
-    const list = depositPopularQuery.data?.coins;
+  const catalogDepositCoins = useMemo<DepositCoin[]>(() => {
+    const list = depositCatalogQuery.data?.coins;
     return Array.isArray(list) ? groupTokenEntries(list) : [];
-  }, [depositPopularQuery.data]);
+  }, [depositCatalogQuery.data]);
 
-  // Core coins render instantly; popular coins append below them (deduped by
-  // symbol) for browse mode, remote search matches take over while typing.
+  // Core coins pinned on top; the entire deduplicated catalog merges below.
+  // Search filters the whole catalog client-side — instant, no requests.
   const filteredDepositCoins = useMemo<DepositCoin[]>(() => {
-    const query = depositAssetQuery.trim().toLowerCase();
-    if (query.length >= 2) {
-      const coreMatches = CORE_DEPOSIT_COINS.filter(
-        (coin) =>
-          coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
-      );
-      const coreSymbols = new Set(coreMatches.map((coin) => coin.symbol.toUpperCase()));
-      const remoteMatches = remoteDepositCoins.filter(
-        (coin) => !coreSymbols.has(coin.symbol.toUpperCase()),
-      );
-      return [...coreMatches, ...remoteMatches].slice(0, 30);
-    }
     const coreSymbols = new Set(CORE_DEPOSIT_COINS.map((coin) => coin.symbol.toUpperCase()));
-    const extras = popularDepositCoins.filter(
+    const extras = catalogDepositCoins.filter(
       (coin) => !coreSymbols.has(coin.symbol.toUpperCase()),
     );
-    return [...CORE_DEPOSIT_COINS, ...extras].slice(0, 80);
-  }, [depositAssetQuery, remoteDepositCoins, popularDepositCoins]);
+    const merged = [...CORE_DEPOSIT_COINS, ...extras];
+    const query = depositAssetQuery.trim().toLowerCase();
+    if (!query) return merged;
+    return merged.filter(
+      (coin) =>
+        coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
+    );
+  }, [depositAssetQuery, catalogDepositCoins]);
+
+  // Reset the render window whenever the search changes.
+  useEffect(() => {
+    setVisibleCoinCount(60);
+  }, [depositAssetQuery, view]);
 
   // Only the networks where the selected coin actually exists.
   const coinNetworks = useMemo<DepositNetwork[]>(() => {
@@ -797,15 +775,20 @@ export default function CustomDepositModal({
                     />
                   </div>
 
-                  <div className="max-h-[52dvh] space-y-1.5 overflow-y-auto pr-1">
-                    {debouncedAssetQuery.length >= 2 && depositTokensQuery.isFetching && (
-                      <p className="py-2 text-center text-[11px] text-[#64748b]">
-                        Searching all networks...
-                      </p>
-                    )}
-                    {debouncedAssetQuery.length >= 2 && depositTokensQuery.isError && (
-                      <p className="py-4 text-center text-xs text-amber-300/80">
-                        Live search unavailable — showing core coins.
+                  <div
+                    className="max-h-[52dvh] space-y-1.5 overflow-y-auto pr-1"
+                    onScroll={(event) => {
+                      const el = event.currentTarget;
+                      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+                        setVisibleCoinCount((count) =>
+                          Math.min(count + 60, filteredDepositCoins.length),
+                        );
+                      }
+                    }}
+                  >
+                    {depositCatalogQuery.isError && (
+                      <p className="py-2 text-center text-[11px] text-amber-300/80">
+                        Live catalog unavailable — showing core coins.
                       </p>
                     )}
                     {filteredDepositCoins.length === 0 && (
@@ -813,7 +796,7 @@ export default function CustomDepositModal({
                         No supported coins match your search.
                       </p>
                     )}
-                    {filteredDepositCoins.map((coin) => (
+                    {filteredDepositCoins.slice(0, visibleCoinCount).map((coin) => (
                       <button
                         className="group flex w-full items-center gap-3 rounded-xl border border-[#1e293b] bg-[#16223f] p-3 text-left transition-colors hover:border-[#3b82f6]/60 hover:bg-[#192949] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
                         key={coin.symbol}
@@ -837,6 +820,11 @@ export default function CustomDepositModal({
                         />
                       </button>
                     ))}
+                    {visibleCoinCount < filteredDepositCoins.length && (
+                      <p className="py-2 text-center text-[11px] text-[#64748b]">
+                        Scroll for more coins…
+                      </p>
+                    )}
                   </div>
                 </>
               )}
