@@ -109,6 +109,77 @@ export async function GET(request: Request) {
     });
   }
 
+  // Popular mode: ?top=60 returns a slim deduped set covering the top N coin
+  // symbols — every chain entry per symbol is preserved so clients can still
+  // map networks, but the payload stays small enough for mobile.
+  const topParam = searchParams.get("top");
+  if (topParam) {
+    const limit = Math.min(Math.max(Number(topParam) || 0, 1), 100);
+    const chainIds = parseChainIds(searchParams.get("chains"));
+    if (!chainIds.length) {
+      return NextResponse.json({ error: "No supported chains requested." }, { status: 400 });
+    }
+    const result = await fetchLifiJson("/tokens", { chains: chainIds.join(",") });
+    if ("error" in result) return result.error;
+
+    const POPULAR_ORDER = [
+      "USDT", "USDC", "ETH", "BNB", "SOL", "POL", "WBTC", "CBBTC", "BTC",
+      "LINK", "UNI", "AAVE", "ARB", "OP", "SHIB", "PEPE", "BONK", "JUP",
+      "RENDER", "RNDR", "DOGE", "XRP", "ADA", "AVAX", "DOT", "LTC", "BCH",
+      "NEAR", "APT", "SUI", "SEI", "TIA", "INJ", "FET", "GRT", "IMX", "LDO",
+      "CRV", "MKR", "SNX", "COMP", "SUSHI", "ENS", "WIF", "FLOKI", "TON",
+      "TRX", "XLM", "HBAR", "VET", "ICP", "FIL", "ETC", "ALGO", "THETA",
+      "EGLD", "KAVA", "OSMO", "JUNO", "SAND", "MANA", "AXS", "GALA", "CHZ",
+      "CAKE", "RUNE", "KSM", "XTZ", "EOS",
+    ];
+
+    // Group raw entries by symbol, keeping the best representative entry.
+    const symbols = new Map<string, { entries: Array<Record<string, unknown>> }>();
+    const rawTokens = result.data?.tokens;
+    if (rawTokens && typeof rawTokens === "object") {
+      for (const list of Object.values(rawTokens)) {
+        if (!Array.isArray(list)) continue;
+        for (const token of list as Array<Record<string, unknown>>) {
+          const symbol = String(token.symbol ?? "").trim();
+          if (!symbol) continue;
+          const key = symbol.toUpperCase();
+          let group = symbols.get(key);
+          if (!group) {
+            group = { entries: [] };
+            symbols.set(key, group);
+          }
+          group.entries.push(token);
+        }
+      }
+    }
+
+    const ranked = [...symbols.entries()]
+      .map(([key, group]) => {
+        const best = group.entries.reduce((top, entry) => {
+          const score = (e: Record<string, unknown>) =>
+            (e.logoURI ? 1 : 0) + (e.priceUSD ? 1 : 0);
+          return score(entry) > score(top) ? entry : top;
+        });
+        const index = POPULAR_ORDER.indexOf(key);
+        return { key, best, entries: group.entries, rank: index === -1 ? POPULAR_ORDER.length : index };
+      })
+      .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.key.localeCompare(b.key)))
+      .slice(0, limit);
+
+    const slim = (token: Record<string, unknown>) => ({
+      address: token.address,
+      symbol: token.symbol,
+      name: token.name,
+      decimals: token.decimals,
+      priceUSD: token.priceUSD,
+      logoURI: token.logoURI,
+      chainId: token.chainId,
+    });
+
+    const coins = ranked.flatMap((group) => group.entries.map(slim));
+    return NextResponse.json({ coins });
+  }
+
   // Search mode: ?q=<term> returns a slim, capped flat coin list for the
   // deposit picker instead of the full multi-thousand-token payload.
   const searchQuery = searchParams.get("q")?.trim().toLowerCase() ?? "";

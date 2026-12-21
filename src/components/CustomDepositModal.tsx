@@ -16,7 +16,6 @@ import {
   LoaderCircle,
   Search,
   WalletCards,
-  X,
 } from "lucide-react";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -32,13 +31,13 @@ type DepositView = "methods" | "fiat" | "onchain";
 type CopyStatus = "idle" | "copied" | "error";
 
 const DEPOSIT_NETWORKS = [
-  { id: "base", chainId: 8453, label: "Base", addressKind: "evm", notice: "Base" },
-  { id: "ethereum", chainId: 1, label: "Ethereum (ERC20)", addressKind: "evm", notice: "Ethereum" },
-  { id: "bsc", chainId: 56, label: "BNB Smart Chain (BEP20)", addressKind: "evm", notice: "BNB Smart Chain" },
-  { id: "polygon", chainId: 137, label: "Polygon", addressKind: "evm", notice: "Polygon" },
-  { id: "arbitrum", chainId: 42161, label: "Arbitrum", addressKind: "evm", notice: "Arbitrum" },
-  { id: "optimism", chainId: 10, label: "Optimism", addressKind: "evm", notice: "Optimism" },
-  { id: "solana", chainId: 1151111081099710, label: "Solana (SPL)", addressKind: "solana", notice: "Solana" },
+  { id: "base", chainId: 8453, label: "Base", addressKind: "evm", notice: "Base", logo: "https://assets.coingecko.com/asset_platforms/images/131/small/base.jpeg" },
+  { id: "ethereum", chainId: 1, label: "Ethereum (ERC20)", addressKind: "evm", notice: "Ethereum", logo: "https://assets.coingecko.com/coins/images/279/small/ethereum.png" },
+  { id: "bsc", chainId: 56, label: "BNB Smart Chain (BEP20)", addressKind: "evm", notice: "BNB Smart Chain", logo: "https://assets.coingecko.com/coins/images/825/small/bnb-icon2_2x.png" },
+  { id: "polygon", chainId: 137, label: "Polygon", addressKind: "evm", notice: "Polygon", logo: "https://assets.coingecko.com/coins/images/4713/small/polygon.png" },
+  { id: "arbitrum", chainId: 42161, label: "Arbitrum", addressKind: "evm", notice: "Arbitrum", logo: "https://assets.coingecko.com/coins/images/16547/small/photo_2023-03-29_21.47.00.jpeg" },
+  { id: "optimism", chainId: 10, label: "Optimism", addressKind: "evm", notice: "Optimism", logo: "https://assets.coingecko.com/coins/images/25244/small/Optimism.png" },
+  { id: "solana", chainId: 1151111081099710, label: "Solana (SPL)", addressKind: "solana", notice: "Solana", logo: "https://assets.coingecko.com/coins/images/4128/small/solana.png" },
 ] as const;
 type DepositNetworkId = (typeof DEPOSIT_NETWORKS)[number]["id"];
 type DepositNetwork = (typeof DEPOSIT_NETWORKS)[number];
@@ -146,6 +145,25 @@ function CoinIcon({ symbol, logoURI }: { symbol: string; logoURI?: string }) {
   );
 }
 
+function NetworkIcon({ logo, fallback }: { logo?: string; fallback: string }) {
+  return (
+    <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1e293b] bg-[#0d1527]">
+      <span className="text-[9px] font-bold text-blue-300">{fallback}</span>
+      {logo && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          alt=""
+          className="absolute inset-0 h-full w-full object-contain"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+          src={logo}
+        />
+      )}
+    </span>
+  );
+}
+
 const depositModalStepKey = "rtr-deposit-modal-step";
 
 function getStoredDepositView(): DepositView {
@@ -225,23 +243,48 @@ export default function CustomDepositModal({
     return Array.isArray(list) ? groupTokenEntries(list) : [];
   }, [depositTokensQuery.data]);
 
-  // Core coins render instantly; remote matches append behind them (deduped
-  // by symbol) and the whole list is hard-capped so phones never freeze.
+  // Background fetch of the top popular coins — fires once when the on-chain
+  // view opens, never blocks the UI, and appends below the core coins.
+  const depositPopularQuery = useQuery({
+    queryKey: ["lifi-deposit-popular"],
+    queryFn: async () => {
+      const response = await fetch(`/api/swap?top=60&chains=${DEPOSIT_CHAINS_PARAM}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Unable to load popular coins.");
+      return response.json() as Promise<{ coins?: LifiTokenEntry[] }>;
+    },
+    enabled: view === "onchain",
+    staleTime: Infinity,
+    retry: 1,
+  });
+
+  const popularDepositCoins = useMemo<DepositCoin[]>(() => {
+    const list = depositPopularQuery.data?.coins;
+    return Array.isArray(list) ? groupTokenEntries(list) : [];
+  }, [depositPopularQuery.data]);
+
+  // Core coins render instantly; popular coins append below them (deduped by
+  // symbol) for browse mode, remote search matches take over while typing.
   const filteredDepositCoins = useMemo<DepositCoin[]>(() => {
     const query = depositAssetQuery.trim().toLowerCase();
-    const coreMatches =
-      query.length < 2
-        ? CORE_DEPOSIT_COINS
-        : CORE_DEPOSIT_COINS.filter(
-            (coin) =>
-              coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
-          );
-    const coreSymbols = new Set(coreMatches.map((coin) => coin.symbol.toUpperCase()));
-    const remoteMatches = remoteDepositCoins.filter(
+    if (query.length >= 2) {
+      const coreMatches = CORE_DEPOSIT_COINS.filter(
+        (coin) =>
+          coin.symbol.toLowerCase().includes(query) || coin.name.toLowerCase().includes(query),
+      );
+      const coreSymbols = new Set(coreMatches.map((coin) => coin.symbol.toUpperCase()));
+      const remoteMatches = remoteDepositCoins.filter(
+        (coin) => !coreSymbols.has(coin.symbol.toUpperCase()),
+      );
+      return [...coreMatches, ...remoteMatches].slice(0, 30);
+    }
+    const coreSymbols = new Set(CORE_DEPOSIT_COINS.map((coin) => coin.symbol.toUpperCase()));
+    const extras = popularDepositCoins.filter(
       (coin) => !coreSymbols.has(coin.symbol.toUpperCase()),
     );
-    return [...coreMatches, ...remoteMatches].slice(0, 30);
-  }, [depositAssetQuery, remoteDepositCoins]);
+    return [...CORE_DEPOSIT_COINS, ...extras].slice(0, 80);
+  }, [depositAssetQuery, remoteDepositCoins, popularDepositCoins]);
 
   // Only the networks where the selected coin actually exists.
   const coinNetworks = useMemo<DepositNetwork[]>(() => {
@@ -884,31 +927,27 @@ export default function CustomDepositModal({
                 </>
               )}
 
-              {/* Step 3 — slide-up network picker sheet */}
+              {/* Network picker — slide-up sheet (backdrop tap does NOT close) */}
               {showNetworkSheet && selectedCoin && (
-                <div
-                  className="fixed inset-0 z-[120] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
-                  onClick={() => setShowNetworkSheet(false)}
-                >
+                <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center">
                   <div
                     aria-label="Select network"
                     aria-modal="true"
-                    className="deposit-network-sheet w-full max-w-lg rounded-t-3xl border border-[#1e293b] bg-[#0d1527] p-5 pb-8 shadow-2xl sm:rounded-3xl"
-                    onClick={(event) => event.stopPropagation()}
+                    className="deposit-network-sheet flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-3xl border border-[#1e293b] bg-[#0d1527] p-5 pb-6 shadow-2xl sm:rounded-3xl"
                     role="dialog"
                   >
-                    <div className="mb-4 flex items-center justify-between">
-                      <h3 className="text-base font-bold text-white">Select Network</h3>
+                    <div className="mb-4 flex items-center gap-3">
                       <button
-                        aria-label="Close network selector"
-                        className="flex h-9 w-9 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
+                        aria-label="Back to deposit address"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#16223f] text-slate-300 transition-colors hover:border-[#3b82f6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
                         onClick={() => setShowNetworkSheet(false)}
                         type="button"
                       >
-                        <X aria-hidden="true" size={17} />
+                        <ArrowLeft aria-hidden="true" size={17} />
                       </button>
+                      <h3 className="text-base font-bold text-white">Select Network</h3>
                     </div>
-                    <div className="space-y-2">
+                    <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain pb-6">
                       {coinNetworks.map((network) => {
                         const isSolanaCard = network.addressKind === "solana";
                         const cardDisabled = isSolanaCard && !linkedSolanaAddress;
@@ -930,9 +969,10 @@ export default function CustomDepositModal({
                             title={isSolanaCard && !linkedSolanaAddress ? "No Solana address linked" : undefined}
                             type="button"
                           >
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#1e293b] bg-[#0d1527] text-[10px] font-bold text-blue-300">
-                              {isSolanaCard ? "SOL" : "0x"}
-                            </span>
+                            <NetworkIcon
+                              fallback={isSolanaCard ? "SOL" : "0x"}
+                              logo={network.logo}
+                            />
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-semibold text-white">
                                 {network.label}
@@ -949,7 +989,7 @@ export default function CustomDepositModal({
                       })}
                     </div>
                     {coinNetworks.some((network) => network.addressKind === "solana") && !linkedSolanaAddress && (
-                      <p className="mt-3 text-xs text-amber-300" role="alert">
+                      <p className="mt-3 shrink-0 text-xs text-amber-300" role="alert">
                         No Solana address is linked to your profile yet. Activate Solana from the Portfolio wallet card to enable this network.
                       </p>
                     )}
