@@ -30,11 +30,11 @@ type CopyStatus = "idle" | "copied" | "error";
 
 const DEPOSIT_NETWORKS = [
   { id: "base", label: "Base", addressKind: "evm", notice: "Base Network" },
-  { id: "ethereum", label: "Ethereum", addressKind: "evm", notice: "Ethereum Network" },
-  { id: "bsc", label: "BNB Chain", addressKind: "evm", notice: "BNB Smart Chain" },
+  { id: "ethereum", label: "Ethereum (ERC20)", addressKind: "evm", notice: "Ethereum Network" },
+  { id: "bsc", label: "BNB Chain (BEP20)", addressKind: "evm", notice: "BNB Smart Chain" },
   { id: "polygon", label: "Polygon", addressKind: "evm", notice: "Polygon Network" },
   { id: "arbitrum", label: "Arbitrum", addressKind: "evm", notice: "Arbitrum One" },
-  { id: "solana", label: "Solana", addressKind: "solana", notice: "Solana network" },
+  { id: "solana", label: "Solana (SPL)", addressKind: "solana", notice: "Solana network" },
 ] as const;
 type DepositNetworkId = (typeof DEPOSIT_NETWORKS)[number]["id"];
 
@@ -616,6 +616,11 @@ export default function CustomDepositModal({
                   {copyStatus === "copied" ? "Copied!" : copyStatus === "error" ? "Failed" : "Copy"}
                 </button>
               </div>
+              <p className="mt-2 text-[11px] leading-4 text-[#64748b]">
+                {isSolanaSelected
+                  ? "This is your dedicated Solana address for SOL and SPL tokens (USDC, USDT, etc.)."
+                  : "All EVM networks (Base, Ethereum, BNB Chain, Polygon, Arbitrum) share this same 0x... wallet address. Always match the network you select when withdrawing from an exchange."}
+              </p>
               <div className="mt-5 rounded-xl border border-[#1e293b] bg-[#16223f]/70 p-3.5">
                 <p className="text-xs leading-5 text-[#94a3b8]">
                   {isSolanaSelected
