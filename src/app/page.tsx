@@ -458,7 +458,9 @@ export default function Home() {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [activeWalletAddress, setActiveWalletAddress] = useState<Address | null>(null);
+  const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [walletProfileLoading, setWalletProfileLoading] = useState(true);
+  const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [, setPinState] = useState("");
   const [profileName, setProfileName] = useState<string | null>(null);
@@ -569,22 +571,29 @@ export default function Home() {
     const loadWalletAddress = async (sessionUser: User | null) => {
       const requestId = ++walletRequestId;
       setActiveWalletAddress(null);
+      setSolanaAddress(null);
       setWalletProfileLoading(Boolean(sessionUser));
       if (!sessionUser) return;
 
       try {
         const { data, error: walletError } = await supabase
           .from("profiles")
-          .select("wallet_address")
+          .select("wallet_address, solana_address")
           .eq("id", sessionUser.id)
           .maybeSingle();
         if (walletError) throw walletError;
         if (cancelled || requestId !== walletRequestId) return;
         console.log("Fetched address:", data?.wallet_address);
         const walletAddress = data?.wallet_address;
+        const profileSolanaAddress = data?.solana_address;
         setActiveWalletAddress(
           typeof walletAddress === "string" && isAddress(walletAddress)
             ? getAddress(walletAddress)
+            : null,
+        );
+        setSolanaAddress(
+          typeof profileSolanaAddress === "string" && profileSolanaAddress.trim()
+            ? profileSolanaAddress.trim()
             : null,
         );
         setWalletProfileLoading(false);
@@ -592,6 +601,7 @@ export default function Home() {
         if (cancelled || requestId !== walletRequestId) return;
         console.error("Failed to load profile wallet address:", walletError);
         setActiveWalletAddress(null);
+        setSolanaAddress(null);
         setWalletProfileLoading(false);
         setError("Unable to load your profile wallet address.");
       }
@@ -639,6 +649,17 @@ export default function Home() {
       subscription.unsubscribe();
     };
   }, []);
+
+  // Auto-sync the non-custodial Solana address Reown provisions into the
+  // profile (solana_address only) and reflect it everywhere immediately.
+  useEffect(() => {
+    if (!solanaAccountAddress) return;
+    let active = true;
+    resolveProfileSolanaAddress(solanaAccountAddress)
+      .then((address) => { if (active) setSolanaAddress(address); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [solanaAccountAddress]);
 
   useEffect(() => {
     if (!user) return;
@@ -920,12 +941,13 @@ export default function Home() {
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <PlaceholderView icon={<Activity />} title="Trading desk" text="Execution routing is secured through the RTR relay." />}
         {view === "game" && <PlaceholderView icon={<Gamepad2 />} title="Node quests" text="Complete community missions to unlock bonus points." />}
-        {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeWalletAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
+        {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeWalletAddress} solanaAddress={solanaAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
       </section>
 
       {showDepositModal && (
         <CustomDepositModal
           userWalletAddress={activeWalletAddress ?? ""}
+          solanaAddress={solanaAddress}
           userProfileId={user.id}
           onClose={closeDepositModal}
         />
@@ -1325,14 +1347,13 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
     </section>
   );
 }
-function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOpenDeposit }: { market: MarketAsset[]; activeWalletAddress: Address | null; walletProfileLoading: boolean; onOpenDeposit: () => void }) {
+function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfileLoading, onOpenDeposit }: { market: MarketAsset[]; activeWalletAddress: Address | null; solanaAddress: string | null; walletProfileLoading: boolean; onOpenDeposit: () => void }) {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
   const [showSendModal, setShowSendModal] = useState(false);
   const [showActivityLedger, setShowActivityLedger] = useState(false);
   const [showWalletError, setShowWalletError] = useState(false);
-  const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [copiedWallet, setCopiedWallet] = useState<"evm" | "solana" | null>(null);
   const { open } = useAppKit();
   const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
@@ -1340,14 +1361,6 @@ function PortfolioView({ market, activeWalletAddress, walletProfileLoading, onOp
   useEffect(() => {
     setIsMounted(true);
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    resolveProfileSolanaAddress(solanaAccountAddress ?? undefined)
-      .then((address) => { if (active) setSolanaAddress(address); })
-      .catch(() => { if (active) setSolanaAddress(null); });
-    return () => { active = false; };
-  }, [solanaAccountAddress]);
 
   const copyWalletAddress = async (kind: "evm" | "solana", value: string) => {
     try {
