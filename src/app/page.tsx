@@ -50,6 +50,7 @@ import CustomSwapModal from '@/components/CustomSwapModal';
 import CustomDepositModal from '@/components/CustomDepositModal';
 import CustomActivityLedger from '@/components/CustomActivityLedger';
 import WalletArchitectureModal from '@/components/WalletArchitectureModal';
+import TradingDesk from '@/components/TradingDesk';
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
 type Activation = { id: string; user_id: string; tier: string; activated_at: string; expires_at: string; status?: string };
@@ -940,7 +941,7 @@ export default function Home() {
         {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
-        {view === "trading" && <PlaceholderView icon={<Activity />} title="Trading desk" text="Execution routing is secured through the RTR relay." />}
+        {view === "trading" && <TradingDesk />}
         {view === "game" && <PlaceholderView icon={<Gamepad2 />} title="Node quests" text="Complete community missions to unlock bonus points." />}
         {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeWalletAddress} solanaAddress={solanaAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
       </section>
