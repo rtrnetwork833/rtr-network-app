@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { encode as encodeMsgpack } from "@msgpack/msgpack";
 import {
@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import CustomSwapModal from "@/components/CustomSwapModal";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { resolveProfileWalletAddress } from "@/lib/profile-wallet";
 
 interface VaultStrategist {
   id: string;
@@ -46,6 +47,9 @@ interface VaultStrategist {
   leader: string;
   tvl: number;
   apr: number;
+  winRate30d: number;
+  pnl30d: number;
+  maxDrawdown: number;
   badge: string;
 }
 
@@ -242,17 +246,32 @@ async function fetchVaultEquities(user: string): Promise<VaultEquity[]> {
 }
 
 export default function TradingDesk() {
-  const { address, chainId, isConnected } = useAccount();
-  const { address: appKitAddress, isConnected: isAppKitConnected } = useAppKitAccount();
+  const { address, chainId } = useAccount();
+  const { address: appKitAddress } = useAppKitAccount();
   const { open } = useAppKit();
   const { switchChainAsync, isPending: isSwitchingChain } = useSwitchChain();
   const { writeContractAsync, isPending: isApproving } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
   const queryClient = useQueryClient();
 
-  const walletAddress =
+  const connectedAddress =
     address ?? (appKitAddress && isAddress(appKitAddress) ? getAddress(appKitAddress) : null);
-  const walletConnected = Boolean((isConnected || isAppKitConnected) && walletAddress);
+  // Resolve the permanent profile wallet so mobile page loads recognize the
+  // user's saved 0x… address even before wagmi finishes initializing.
+  const [profileWallet, setProfileWallet] = useState<Address | null>(null);
+  useEffect(() => {
+    let active = true;
+    resolveProfileWalletAddress(appKitAddress ?? undefined)
+      .then((resolved) => {
+        if (active) setProfileWallet(resolved);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [appKitAddress]);
+  const walletAddress = connectedAddress ?? profileWallet;
+  const walletConnected = Boolean(walletAddress);
 
   const [tab, setTab] = useState<Tab>("strategists");
   const [view, setView] = useState<View>("list");
@@ -295,10 +314,6 @@ export default function TradingDesk() {
     refetchInterval: 30_000,
   });
   const equities = equitiesQuery.data ?? [];
-  const equityByVault = useMemo(
-    () => new Map(equities.map((entry) => [entry.vaultAddress.toLowerCase(), entry])),
-    [equities],
-  );
 
   const allocationValue = useMemo(() => {
     const parsed = Number(allocation);
@@ -450,7 +465,7 @@ export default function TradingDesk() {
         <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[#1e293b] bg-[#16223f] p-1">
           {(
             [
-              { id: "strategists" as Tab, label: `Vaults (${vaults.length || 6})` },
+              { id: "strategists" as Tab, label: `Vaults (${leadersQuery.isLoading ? "…" : vaults.length})` },
               { id: "copies" as Tab, label: `Positions (${equities.length})` },
             ]
           ).map((item) => (
@@ -501,7 +516,6 @@ export default function TradingDesk() {
             </div>
           )}
           {vaults.map((vault) => {
-            const equity = equityByVault.get(vault.vaultAddress.toLowerCase());
             return (
               <article
                 className="rounded-2xl border border-[#1e293b] bg-[#16223f] p-4 transition-colors hover:border-[#3b82f6]/50"
@@ -534,13 +548,13 @@ export default function TradingDesk() {
                   </div>
                   <div className="rounded-xl border border-[#1e293b] bg-[#0d1527] px-2 py-2.5">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64748b]">APR</p>
-                    <p className="mt-1 text-sm font-bold text-emerald-400">+{vault.apr}%</p>
+                    <p className={`mt-1 text-sm font-bold ${vault.apr >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      {vault.apr >= 0 ? "+" : ""}{vault.apr}%
+                    </p>
                   </div>
                   <div className="rounded-xl border border-[#1e293b] bg-[#0d1527] px-2 py-2.5">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64748b]">Your Equity</p>
-                    <p className="mt-1 text-sm font-bold text-white">
-                      {equity ? formatUsdc(equity.equityUsd) : "—"}
-                    </p>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64748b]">30D Win Rate</p>
+                    <p className="mt-1 text-sm font-bold text-white">{vault.winRate30d}%</p>
                   </div>
                 </div>
 
@@ -550,7 +564,7 @@ export default function TradingDesk() {
                   type="button"
                 >
                   <TrendingUp aria-hidden="true" size={15} />
-                  Deposit USDC →
+                  Allocate USDC →
                 </button>
               </article>
             );
@@ -677,7 +691,7 @@ export default function TradingDesk() {
             <div className="min-w-0">
               <p className="truncate text-sm font-bold text-white">{selected.name}</p>
               <p className="text-[11px] text-[#64748b]">
-                {selected.badge} · TVL {selected.tvl >= 1e6 ? `$${(selected.tvl / 1e6).toFixed(1)}M` : formatUsdc(selected.tvl)} · APR +{selected.apr}%
+                {selected.badge} · TVL {selected.tvl >= 1e6 ? `$${(selected.tvl / 1e6).toFixed(1)}M` : formatUsdc(selected.tvl)} · APR {selected.apr >= 0 ? "+" : ""}{selected.apr}% · 30D PnL {selected.pnl30d >= 0 ? "+" : ""}{selected.pnl30d}%
               </p>
             </div>
           </div>
