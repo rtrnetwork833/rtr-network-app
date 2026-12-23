@@ -2010,7 +2010,8 @@ function AuthOverlay() {
     setBusy(true);
     setMessage(null);
     try {
-     const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken } });
+     const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(5000) : undefined);
+     const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken: activeCaptchaToken } });
       resetCaptcha();
       if (result.error) {
         setMessage("Incorrect PIN. Try again.");
@@ -2071,10 +2072,11 @@ function AuthOverlay() {
         return;
       }
 
+      const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(5000) : undefined);
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
-       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth }, captchaToken },
+       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth }, captchaToken: activeCaptchaToken },
       });
       resetCaptcha();
       if (result.error) {
@@ -2250,13 +2252,13 @@ function AuthOverlay() {
               <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { if (captchaToken) void submitLogin(pin); else setPendingLoginPin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
-          {turnstileSiteKey && <div style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }} aria-hidden="true"><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
+          {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
           <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8" }}>
-              <CheckCircle2 size={16} aria-hidden="true" style={{ color: captchaToken ? "#2DD4BF" : "#64748B", filter: captchaToken ? "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" : "none" }} />
-              {captchaToken ? "Security verified" : "Verifying device security..."}
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF" }}>
+              <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+              Encrypted node session
             </span>
             <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
           </div>
@@ -2295,13 +2297,13 @@ function AuthOverlay() {
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
             <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
-            {turnstileSiteKey && <div style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }} aria-hidden="true"><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
+            {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8" }}>
-              <CheckCircle2 size={16} aria-hidden="true" style={{ color: captchaToken ? "#2DD4BF" : "#64748B", filter: captchaToken ? "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" : "none" }} />
-              {captchaToken ? "Security verified" : "Verifying device security..."}
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF" }}>
+              <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+              Encrypted node session
             </span>
             <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
           </div>
