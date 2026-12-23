@@ -1839,9 +1839,19 @@ function AuthOverlay() {
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
+  const [pendingLoginPin, setPendingLoginPin] = useState<string | null>(null);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
-  const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
+  const resetCaptcha = () => { setCaptchaToken(undefined); setPendingLoginPin(null); turnstileRef.current?.reset(); };
+
+  // Auto-submit a completed 6-digit PIN as soon as Turnstile issues a token.
+  useEffect(() => {
+    if (pendingLoginPin && captchaToken) {
+      const pin = pendingLoginPin;
+      setPendingLoginPin(null);
+      void submitLogin(pin);
+    }
+  }, [pendingLoginPin, captchaToken]);
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2237,12 +2247,19 @@ function AuthOverlay() {
           </label>
           <label>6-digit PIN
             <div className="pin-input-wrap">
-              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
+              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { if (captchaToken) void submitLogin(pin); else setPendingLoginPin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
-          {turnstileSiteKey && <div style={{ width: "100%", minHeight: "66px", borderRadius: "12px", overflow: "hidden", background: "rgba(15, 25, 35, 0.75)", border: "1px solid rgba(45, 212, 191, 0.22)", padding: "2px", transform: "translateZ(0)", margin: "12px 0", boxSizing: "border-box" }}><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "flexible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
+          {turnstileSiteKey && <div style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }} aria-hidden="true"><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
+          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8" }}>
+              <CheckCircle2 size={16} aria-hidden="true" style={{ color: captchaToken ? "#2DD4BF" : "#64748B", filter: captchaToken ? "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" : "none" }} />
+              {captchaToken ? "Security verified" : "Verifying device security..."}
+            </span>
+            <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
+          </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
@@ -2278,9 +2295,16 @@ function AuthOverlay() {
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
             <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
-            {turnstileSiteKey && <div style={{ width: "100%", minHeight: "66px", borderRadius: "12px", overflow: "hidden", background: "rgba(15, 25, 35, 0.75)", border: "1px solid rgba(45, 212, 191, 0.22)", padding: "2px", transform: "translateZ(0)", margin: "12px 0", boxSizing: "border-box" }}><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "flexible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
+            {turnstileSiteKey && <div style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }} aria-hidden="true"><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
+          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8" }}>
+              <CheckCircle2 size={16} aria-hidden="true" style={{ color: captchaToken ? "#2DD4BF" : "#64748B", filter: captchaToken ? "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" : "none" }} />
+              {captchaToken ? "Security verified" : "Verifying device security..."}
+            </span>
+            <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
+          </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isRecovery ? "Send recovery code" : "Register"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>Back to log in</button>
