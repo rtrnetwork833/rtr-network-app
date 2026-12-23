@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import {
   Activity,
   ArrowLeft,
@@ -1837,6 +1838,10 @@ function AuthOverlay() {
   const [busy, setBusy] = useState(false);
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
+  const [captchaToken, setCaptchaToken] = useState<string | undefined>();
+  const turnstileRef = useRef<TurnstileInstance | null>(null);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+  const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -1995,7 +2000,8 @@ function AuthOverlay() {
     setBusy(true);
     setMessage(null);
     try {
-      const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin });
+     const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken } });
+      resetCaptcha();
       if (result.error) {
         setMessage("Incorrect PIN. Try again.");
         window.requestAnimationFrame(() => pinInput.current?.focus());
@@ -2058,8 +2064,9 @@ function AuthOverlay() {
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
-        options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth } },
+       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth }, captchaToken },
       });
+      resetCaptcha();
       if (result.error) {
         setMessage(result.error.message);
         return;
@@ -2233,6 +2240,7 @@ function AuthOverlay() {
               <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
+          {turnstileSiteKey && <div style={{ display: "flex", justifyContent: "center", margin: "12px 0" }}><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
@@ -2270,6 +2278,7 @@ function AuthOverlay() {
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
             <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
+            {turnstileSiteKey && <div style={{ display: "flex", justifyContent: "center", margin: "12px 0" }}><Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} /></div>}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isRecovery ? "Send recovery code" : "Register"}</button>
