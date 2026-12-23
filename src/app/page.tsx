@@ -1857,6 +1857,17 @@ function AuthOverlay() {
       return undefined;
     }
   };
+
+  // Pre-warm Turnstile as soon as the auth form mounts (and again whenever the
+  // mode/widget remounts) so captchaToken is usually ready before the user
+  // finishes typing their email and PIN.
+  useEffect(() => {
+    if (!turnstileSiteKey || captchaToken) return;
+    const timer = window.setTimeout(() => {
+      turnstileRef.current?.execute();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [turnstileSiteKey, captchaToken, mode]);
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2270,16 +2281,20 @@ function AuthOverlay() {
           {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
-          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8", whiteSpace: "nowrap" }}>
+          <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               {captchaToken ? (
-                <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+                <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
               ) : (
                 <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
               )}
-              {captchaToken ? "Security verified" : "Verifying security..."}
+              {captchaToken ? (
+                <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
+              ) : (
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" }}>Verifying security...</span>
+              )}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Cloudflare</span>
+            <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || (Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? "Verifying secure PIN..." : !captchaToken && turnstileSiteKey ? "Verifying security..." : "Log in"}</button>
         </form>
@@ -2319,16 +2334,20 @@ function AuthOverlay() {
             {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
-          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8", whiteSpace: "nowrap" }}>
+          <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               {captchaToken ? (
-                <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+                <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
               ) : (
                 <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
               )}
-              {captchaToken ? "Security verified" : "Verifying security..."}
+              {captchaToken ? (
+                <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
+              ) : (
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" }}>Verifying security...</span>
+              )}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Cloudflare</span>
+            <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isSignup && !captchaToken && turnstileSiteKey ? "Verifying security..." : isRecovery ? "Send recovery code" : "Register"}</button>
         </form>
