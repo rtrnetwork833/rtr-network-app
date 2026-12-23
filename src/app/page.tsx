@@ -2010,11 +2010,11 @@ function AuthOverlay() {
     setBusy(true);
     setMessage(null);
     try {
-     const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(5000) : undefined);
+     const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(3000) : undefined);
      const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken: activeCaptchaToken } });
       resetCaptcha();
       if (result.error) {
-        setMessage("Incorrect PIN. Try again.");
+        setMessage(/captcha/i.test(result.error.message) ? "Security check failed. Please refresh and try again." : "Incorrect PIN. Try again.");
         window.requestAnimationFrame(() => pinInput.current?.focus());
         return;
       }
@@ -2072,7 +2072,7 @@ function AuthOverlay() {
         return;
       }
 
-      const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(5000) : undefined);
+      const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(3000) : undefined);
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
@@ -2080,7 +2080,7 @@ function AuthOverlay() {
       });
       resetCaptcha();
       if (result.error) {
-        setMessage(result.error.message);
+        setMessage(/captcha/i.test(result.error.message) ? "Security check failed. Please refresh and try again." : result.error.message);
         return;
       }
       if (!result.data.user) {
@@ -2252,15 +2252,15 @@ function AuthOverlay() {
               <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { if (captchaToken) void submitLogin(pin); else setPendingLoginPin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
-          {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
+          {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
           <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF", whiteSpace: "nowrap" }}>
               <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
               Encrypted node session
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
+            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Protected by Cloudflare</span>
           </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
         </form>
@@ -2297,15 +2297,15 @@ function AuthOverlay() {
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
             <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
-            {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
+            {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF", whiteSpace: "nowrap" }}>
               <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
               Encrypted node session
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8" }}>Protected by Cloudflare</span>
+            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Protected by Cloudflare</span>
           </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isRecovery ? "Send recovery code" : "Register"}</button>
         </form>
