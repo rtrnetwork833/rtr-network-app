@@ -23,6 +23,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LockKeyhole,
+  LoaderCircle,
   LogOut,
   BarChart3,
   Search,
@@ -1839,19 +1840,23 @@ function AuthOverlay() {
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
-  const [pendingLoginPin, setPendingLoginPin] = useState<string | null>(null);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
-  const resetCaptcha = () => { setCaptchaToken(undefined); setPendingLoginPin(null); turnstileRef.current?.reset(); };
+  const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
 
-  // Auto-submit a completed 6-digit PIN as soon as Turnstile issues a token.
-  useEffect(() => {
-    if (pendingLoginPin && captchaToken) {
-      const pin = pendingLoginPin;
-      setPendingLoginPin(null);
-      void submitLogin(pin);
+  // Resolve a Turnstile token without ever throwing into the submit catch:
+  // reuse a ready token instantly, otherwise execute + await the widget.
+  const resolveCaptchaToken = async (): Promise<string | undefined> => {
+    if (captchaToken) return captchaToken;
+    const widget = turnstileRef.current;
+    if (!turnstileSiteKey || !widget) return undefined;
+    try {
+      widget.execute();
+      return await widget.getResponsePromise(4000);
+    } catch {
+      return undefined;
     }
-  }, [pendingLoginPin, captchaToken]);
+  };
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2010,7 +2015,12 @@ function AuthOverlay() {
     setBusy(true);
     setMessage(null);
     try {
-     const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(3000) : undefined);
+     const activeCaptchaToken = await resolveCaptchaToken();
+     if (turnstileSiteKey && !activeCaptchaToken) {
+       setMessage("Security verification timed out. Please try again.");
+       resetCaptcha();
+       return;
+     }
      const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken: activeCaptchaToken } });
       resetCaptcha();
       if (result.error) {
@@ -2072,7 +2082,12 @@ function AuthOverlay() {
         return;
       }
 
-      const activeCaptchaToken = captchaToken || (turnstileSiteKey && turnstileRef.current ? await turnstileRef.current.getResponsePromise(3000) : undefined);
+      const activeCaptchaToken = await resolveCaptchaToken();
+      if (turnstileSiteKey && !activeCaptchaToken) {
+        setMessage("Security verification timed out. Please try again.");
+        resetCaptcha();
+        return;
+      }
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
@@ -2249,20 +2264,24 @@ function AuthOverlay() {
           </label>
           <label>6-digit PIN
             <div className="pin-input-wrap">
-              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { if (captchaToken) void submitLogin(pin); else setPendingLoginPin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
+              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping && captchaToken) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
           {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
-          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF", whiteSpace: "nowrap" }}>
-              <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
-              Encrypted node session
+          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8", whiteSpace: "nowrap" }}>
+              {captchaToken ? (
+                <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+              ) : (
+                <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
+              )}
+              {captchaToken ? "Security verified" : "Verifying security..."}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Protected by Cloudflare</span>
+            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || (Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? "Verifying secure PIN..." : !captchaToken && turnstileSiteKey ? "Verifying security..." : "Log in"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>
@@ -2300,14 +2319,18 @@ function AuthOverlay() {
             {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
-          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#2DD4BF", whiteSpace: "nowrap" }}>
-              <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
-              Encrypted node session
+          <div style={{ background: "#132634", border: "1px solid rgba(45, 212, 191, 0.2)", borderRadius: "12px", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", margin: "12px 0", boxSizing: "border-box" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: captchaToken ? "#2DD4BF" : "#94A3B8", whiteSpace: "nowrap" }}>
+              {captchaToken ? (
+                <CheckCircle2 size={16} aria-hidden="true" style={{ color: "#2DD4BF", filter: "drop-shadow(0 0 6px rgba(45, 212, 191, 0.55))" }} />
+              ) : (
+                <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
+              )}
+              {captchaToken ? "Security verified" : "Verifying security..."}
             </span>
-            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Protected by Cloudflare</span>
+            <span style={{ fontSize: "11px", color: "#7A95A8", whiteSpace: "nowrap" }}>Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isRecovery ? "Send recovery code" : "Register"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isSignup && !captchaToken && turnstileSiteKey ? "Verifying security..." : isRecovery ? "Send recovery code" : "Register"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>Back to log in</button>
       </div>
