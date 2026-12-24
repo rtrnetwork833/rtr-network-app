@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LockKeyhole, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
 
 export type PaymentPinMode = "verify" | "setup" | "change";
 
@@ -41,13 +41,13 @@ export default function PaymentPinModal({
       >
         {onClose && (
           <button
-            className="payment-pin-close"
+            className="payment-pin-back"
             type="button"
             onClick={onClose}
             disabled={busy}
-            aria-label="Close Payment PIN"
+            aria-label="Back"
           >
-            <X size={18} />
+            <ArrowLeft size={19} />
           </button>
         )}
         <div className="payment-pin-icon">

@@ -65,7 +65,7 @@ button { font: inherit; }
 .settings-top-title { font-size: 13px; letter-spacing: .08em; }
 .settings-content { padding: 36px 18px 40px; }
 .settings-identity { display: grid; justify-items: center; text-align: center; padding: 8px 0 30px; }
-.settings-avatar { width: 74px; height: 74px; display: grid; place-items: center; margin-bottom: 16px; color: #0b1010; background: var(--green); border-radius: 50%; overflow: hidden; }
+.settings-avatar { width: 74px; height: 74px; display: grid; place-items: center; margin-bottom: 16px; color: #0b1010; background: var(--green); border-radius: 50%; }
 .settings-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .settings-identity h1 { margin-top: 7px; font-size: 28px; letter-spacing: -.05em; }
 .settings-identity p { margin-top: 8px; color: var(--muted); font-size: 11px; }
@@ -102,9 +102,6 @@ button { font: inherit; }
 .settings-feedback { margin: 0 0 14px; padding: 11px 13px; color: #BFDBFE; background: rgba(37, 99, 235, .12); border: 1px solid rgba(59, 130, 246, .35); border-radius: 11px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .settings-feedback.error { color: #FECACA; background: rgba(239, 68, 68, .1); border-color: rgba(248, 113, 113, .35); }
 .settings-sheet { padding: 15px; color: #FFFFFF; background: #0D1B33; border: 1px solid #1E3A6E; border-radius: 16px; }
-.settings-sheet > header { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 9px; margin-bottom: 17px; }
-.settings-sheet > header button { width: 38px; height: 38px; display: grid; place-items: center; color: #CBD5E1; background: #071224; border: 1px solid #1E3A6E; border-radius: 11px; }
-.settings-sheet > header h2 { text-align: center; font-size: 15px; }
 .settings-detail-content { display: grid; gap: 15px; }
 .settings-muted { color: #94A3B8; font-size: 12px; line-height: 1.65; }
 .settings-security-status { display: flex; align-items: center; gap: 12px; padding: 14px; color: #60A5FA; background: #071224; border: 1px solid #1E3A6E; border-radius: 12px; }
@@ -150,7 +147,6 @@ button { font: inherit; }
 .settings-photo-sheet > button svg { color: #60A5FA; }
 .payment-pin-backdrop { position: fixed; inset: 0; z-index: 12000; display: grid; place-items: center; padding: 18px; background: rgba(3, 9, 20, .82); backdrop-filter: blur(8px); }
 .payment-pin-dialog { position: relative; width: 100%; max-width: 390px; padding: 25px 20px 20px; color: #FFFFFF; background: #0D1B33; border: 1px solid #1E3A6E; border-radius: 20px; box-shadow: 0 24px 80px rgba(0, 0, 0, .55); }
-.payment-pin-close { position: absolute; top: 13px; right: 13px; width: 32px; height: 32px; display: grid; place-items: center; color: #94A3B8; background: #071224; border: 1px solid #1E3A6E; border-radius: 10px; }
 .payment-pin-icon { width: 47px; height: 47px; display: grid; place-items: center; margin-bottom: 16px; color: #93C5FD; background: rgba(37, 99, 235, .15); border: 1px solid rgba(59, 130, 246, .4); border-radius: 14px; }
 .payment-pin-dialog h2 { margin: 5px 0 8px; font-size: 19px; }
 .payment-pin-dialog > p { margin-bottom: 17px; color: #94A3B8; font-size: 12px; line-height: 1.6; }
@@ -916,3 +912,47 @@ button { font: inherit; }
   .phone-input-row select { padding: 0 6px; font-size: 10px; }
   .balance-send-button { padding: 0 8px; }
 }
+
+.settings-avatar-button { overflow: visible; }
+.settings-avatar-image { width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%; overflow: hidden; }
+.settings-avatar-image img { width: 100%; height: 100%; object-fit: cover; }
+.settings-camera-badge { right: 0; bottom: 0; }
+.settings-list { gap: 9px; }
+.settings-row {
+  color: #FFFFFF;
+  background: #0D1B33;
+  border: 1px solid #1E3A6E;
+}
+.settings-row svg, .settings-row > svg { color: #3B82F6; }
+.settings-row:hover, .settings-row:focus-visible {
+  color: #FFFFFF;
+  background: #13264A;
+  border-color: #1E3A6E;
+  box-shadow: none;
+}
+.settings-row:active { background: #13264A; }
+.settings-row.settings-signout { color: #FCA5A5; }
+.settings-row.settings-signout svg { color: #F87171; }
+.settings-row.settings-signout:hover, .settings-row.settings-signout:focus-visible {
+  color: #FCA5A5;
+  background: #13264A;
+  border-color: rgba(248, 113, 113, .45);
+}
+.payment-pin-backdrop { background: #071224; }
+.payment-pin-dialog { padding-top: 62px; }
+.payment-pin-back {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: #CBD5E1;
+  background: #0D1B33;
+  border: 1px solid #1E3A6E;
+  border-radius: 11px;
+  cursor: pointer;
+}
+.payment-pin-back:hover:not(:disabled) { color: #FFFFFF; background: #13264A; }
+.payment-pin-back:disabled { opacity: .55; cursor: not-allowed; }

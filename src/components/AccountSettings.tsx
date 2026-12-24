@@ -44,7 +44,6 @@ type SettingsProfile = {
   hasWebAuthnCredential: boolean;
   webauthn_credential_id: string | null;
 };
-type SettingsSection = "security" | "preferences" | "company";
 type SettingsAction =
   | "two_factor"
   | "biometric"
@@ -548,32 +547,20 @@ export default function AccountSettings({
     }
   }
 
-  const sectionRows: Record<SettingsSection, Array<[SettingsAction | "sign_out", string, typeof ShieldCheck]>> = {
-    security: [
-      ["two_factor", "Two-Factor Authentication (2FA)", ShieldCheck],
-      ["biometric", "Enable Fingerprint / Face ID", Fingerprint],
-      ["password", "Change Your Password", KeyRound],
-      ["payment_pin", profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN", LockKeyhole],
-    ],
-    preferences: [
-      ["language", "Change Your Language", Languages],
-      ["tasks", "Tasks", Check],
-      ["whitepaper", "Read Whitepaper", BookOpen],
-      ["roadmap", "Read Roadmap", Route],
-    ],
-    company: [
-      ["privacy", "Privacy Policy", ShieldCheck],
-      ["about", "About Us", Globe2],
-      ["contact", "Contact Us", MessageCircle],
-      ["sign_out", "Sign out", LogOut],
-    ],
-  };
-
-  const sectionTitles: Record<SettingsSection, string> = {
-    security: "SECURITY & AUTHENTICATION",
-    preferences: "PREFERENCES & ECOSYSTEM",
-    company: "COMPANY & SUPPORT",
-  };
+  const settingsRows: Array<[SettingsAction | "sign_out", string, typeof ShieldCheck]> = [
+    ["two_factor", "Two-Factor Authentication (2FA)", ShieldCheck],
+    ["biometric", "Enable Fingerprint / Face ID", Fingerprint],
+    ["password", "Change Your Password", KeyRound],
+    ["payment_pin", profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN", LockKeyhole],
+    ["language", "Change Your Language", Languages],
+    ["tasks", "Tasks", Check],
+    ["whitepaper", "Read Whitepaper", BookOpen],
+    ["roadmap", "Read Roadmap", Route],
+    ["privacy", "Privacy Policy", ShieldCheck],
+    ["about", "About Us", Globe2],
+    ["contact", "Contact Us", MessageCircle],
+    ["sign_out", "Sign out", LogOut],
+  ];
 
   const actionTitles: Record<SettingsAction, string> = {
     two_factor: "Two-Factor Authentication",
@@ -788,15 +775,31 @@ export default function AccountSettings({
 
   return (
     <main className="app-shell settings-shell">
-      <header className="topbar">
-        <button className="settings-back" type="button" onClick={onBack} aria-label="Back to dashboard">
-          <ArrowLeft size={20} />
-        </button>
-        <strong className="settings-top-title">Account Settings</strong>
-        <div className="avatar-button" aria-hidden="true">
-          {displayAvatar ? <img src={displayAvatar} alt="" /> : <UserRound size={20} />}
-        </div>
-      </header>
+      {selectedAction !== "payment_pin" && (
+        <header className="topbar">
+          <button
+            className="settings-back"
+            type="button"
+            onClick={() => {
+              if (selectedAction) {
+                setSelectedAction(null);
+                setMessage(null);
+              } else {
+                onBack();
+              }
+            }}
+            aria-label={selectedAction ? "Back to account settings" : "Back to dashboard"}
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <strong className="settings-top-title">
+            {selectedAction ? actionTitles[selectedAction] : "Account Settings"}
+          </strong>
+          <div className="avatar-button" aria-hidden="true">
+            {displayAvatar ? <img src={displayAvatar} alt="" /> : <UserRound size={20} />}
+          </div>
+        </header>
+      )}
 
       <section className="settings-content">
         <div className="settings-identity">
@@ -807,7 +810,9 @@ export default function AccountSettings({
             aria-label="Change profile picture"
             disabled={cameraUploadBusy}
           >
-            {displayAvatar ? <img src={displayAvatar} alt="Profile" /> : <UserRound size={30} />}
+            <span className="settings-avatar-image">
+              {displayAvatar ? <img src={displayAvatar} alt="Profile" /> : <UserRound size={30} />}
+            </span>
             <span className="settings-camera-badge">
               {cameraUploadBusy ? <LoaderCircle className="animate-spin" size={15} /> : <Camera size={15} />}
             </span>
@@ -826,40 +831,26 @@ export default function AccountSettings({
         {profileError && <div className="settings-feedback error" role="alert">{profileError}</div>}
         {selectedAction ? (
           <section className="settings-sheet" aria-label={actionTitles[selectedAction]}>
-            <header>
-              <button type="button" onClick={() => { setSelectedAction(null); setMessage(null); }} aria-label="Back to account settings">
-                <ArrowLeft size={19} />
-              </button>
-              <h2>{actionTitles[selectedAction]}</h2>
-              <span />
-            </header>
             {message && <div className="settings-feedback" role="status">{message}</div>}
             {renderDetail()}
           </section>
         ) : (
-          <div className="settings-sections">
-            {(["security", "preferences", "company"] as const).map((section) => (
-              <section className="settings-group" key={section}>
-                <h2>{sectionTitles[section]}</h2>
-                <div className="settings-list">
-                  {sectionRows[section].map(([action, label, Icon]) => (
-                    <button
-                      className={`settings-row${action === "sign_out" ? " settings-signout" : ""}`}
-                      type="button"
-                      key={action}
-                      disabled={action === "payment_pin" && !profile}
-                      onClick={() => action === "sign_out"
-                        ? onSignOut()
-                        : action === "tasks"
-                          ? openAction("tasks")
-                          : openAction(action)}
-                    >
-                      <span><Icon size={18} />{label}</span>
-                      <ChevronRight size={16} />
-                    </button>
-                  ))}
-                </div>
-              </section>
+          <div className="settings-list">
+            {settingsRows.map(([action, label, Icon]) => (
+              <button
+                className={`settings-row${action === "sign_out" ? " settings-signout" : ""}`}
+                type="button"
+                key={action}
+                disabled={action === "payment_pin" && !profile}
+                onClick={() => action === "sign_out"
+                  ? onSignOut()
+                  : action === "tasks"
+                    ? openAction("tasks")
+                    : openAction(action)}
+              >
+                <span><Icon size={18} />{label}</span>
+                <ChevronRight size={16} />
+              </button>
             ))}
           </div>
         )}
