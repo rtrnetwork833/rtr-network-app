@@ -2057,6 +2057,8 @@ function AuthOverlay() {
      if (response.status === 429 || payload.error === "RATE_LIMITED") {
        const seconds = typeof payload.retryAfterSeconds === "number" && payload.retryAfterSeconds > 0 ? payload.retryAfterSeconds : 600;
        setLockoutSecondsLeft(seconds);
+       setPinState("");
+       if (pinInput.current) pinInput.current.value = "";
        setMessage(null);
        return;
      }

@@ -77,11 +77,21 @@ export async function POST(request: Request) {
 
     if (error || !data.session) {
       const failures = recordFailure(key);
+      const remainingAttempts = MAX_FAILED_ATTEMPTS - failures;
+      // Hitting the limit on this exact attempt starts the lockout window
+      // immediately — return 429 instead of "0 attempts remaining".
+      if (remainingAttempts <= 0) {
+        const entry = failedAttempts.get(key);
+        const retryAfterSeconds = entry
+          ? Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000))
+          : WINDOW_MS / 1000;
+        return NextResponse.json(
+          { error: "RATE_LIMITED", retryAfterSeconds },
+          { status: 429 },
+        );
+      }
       return NextResponse.json(
-        {
-          error: "Incorrect email or PIN",
-          remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - failures),
-        },
+        { error: "Incorrect email or PIN", remainingAttempts },
         { status: 401 },
       );
     }
