@@ -942,7 +942,7 @@ export default function Home() {
 
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} onBalanceUpdated={(updatedBalance) => { setBalance(updatedBalance); setBalanceLoadedAt(Date.now()); }} />}
+        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} onBalanceUpdated={(updatedBalance) => { setBalance(updatedBalance); setBalanceLoadedAt(Date.now()); }} onViewUpgradePlans={() => changeTab("upgrades")} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <TradingDesk />}
@@ -972,7 +972,7 @@ export default function Home() {
   );
 }
 
-function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions, onBalanceUpdated }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void; onBalanceUpdated: (balance: number) => void }) {
+function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions, onBalanceUpdated, onViewUpgradePlans }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void; onBalanceUpdated: (balance: number) => void; onViewUpgradePlans: () => void }) {
   const [now, setNow] = useState(() => Date.now());
   const [showSendModal, setShowSendModal] = useState(false);
 
@@ -1050,7 +1050,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
     <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
-    {showSendModal && <SendRtrModal balance={balance} senderId={userId} onBalanceUpdated={onBalanceUpdated} onClose={() => setShowSendModal(false)} />}
+    {showSendModal && <SendRtrModal balance={balance} senderId={userId} onBalanceUpdated={onBalanceUpdated} onClose={() => setShowSendModal(false)} onViewUpgradePlans={onViewUpgradePlans} />}
   </div>;
 }
 

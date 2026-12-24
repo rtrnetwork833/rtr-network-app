@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CheckCircle2, LoaderCircle, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, LoaderCircle, ShieldCheck, Wallet, X } from "lucide-react";
+import { isAddress } from "viem";
 
 type Recipient = {
   id: string;
@@ -9,13 +10,20 @@ type Recipient = {
   rtr_account_number: string | null;
 };
 
-type TransferReceipt = { amount: string; recipientName: string };
+type SendMode = "user" | "wallet";
+type TransferReceipt = {
+  amount: string;
+  destinationType: SendMode;
+  recipientName?: string;
+  walletAddress?: string;
+};
 
 type SendRtrModalProps = {
   balance: number | null;
   senderId: string;
   onBalanceUpdated: (balance: number) => void;
   onClose: () => void;
+  onViewUpgradePlans: () => void;
 };
 
 export default function SendRtrModal({
@@ -23,10 +31,16 @@ export default function SendRtrModal({
   senderId,
   onBalanceUpdated,
   onClose,
+  onViewUpgradePlans,
 }: SendRtrModalProps) {
+  const [sendMode, setSendMode] = useState<SendMode>("user");
   const [identifier, setIdentifier] = useState("");
   const [recipient, setRecipient] = useState<Recipient | null>(null);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
+  const [walletAddress, setWalletAddress] = useState("");
+  const [hasPaidPlan, setHasPaidPlan] = useState<boolean | null>(null);
+  const [accessLoading, setAccessLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,6 +49,30 @@ export default function SendRtrModal({
   const lookupRequest = useRef(0);
 
   useEffect(() => {
+    let active = true;
+    void fetch("/api/transfer/access", { cache: "no-store" })
+      .then(async (response) => {
+        const body = await response.json() as { hasPaidPlan?: boolean; walletAddress?: string | null; error?: string };
+        if (!response.ok || typeof body.hasPaidPlan !== "boolean") {
+          throw new Error(body.error || "Unable to verify transfer access.");
+        }
+        if (!active) return;
+        setHasPaidPlan(body.hasPaidPlan);
+        setWalletAddress((current) => current || body.walletAddress || "");
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAccessError(error instanceof Error ? error.message : "Unable to verify transfer access.");
+        }
+      })
+      .finally(() => {
+        if (active) setAccessLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (sendMode !== "user") return;
     const cleanIdentifier = identifier.trim();
     if (!cleanIdentifier) return;
 
@@ -69,28 +107,47 @@ export default function SendRtrModal({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [identifier, senderId]);
+  }, [identifier, senderId, sendMode]);
 
   async function sendTransfer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !recipient || !amount || !/^\d{6}$/.test(pin)) return;
+    if (
+      busy ||
+      hasPaidPlan !== true ||
+      !amount ||
+      Number(amount) < 1 ||
+      !/^\d{6}$/.test(pin) ||
+      (sendMode === "user" && !recipient) ||
+      (sendMode === "wallet" && !isAddress(walletAddress))
+    ) return;
     setBusy(true);
     setMessage(null);
     try {
       const response = await fetch("/api/transfer/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipientId: recipient.id, amount, pin }),
+        body: JSON.stringify(sendMode === "user"
+          ? { destinationType: "user", recipientId: recipient?.id, amount, pin }
+          : { destinationType: "wallet", walletAddress, amount, pin }),
       });
       const body = await response.json() as {
         amount?: number | string;
         balance?: number;
+        destinationType?: SendMode;
         error?: string;
+        message?: string;
         retryAfterSeconds?: number;
         transferCompleted?: boolean;
+        walletAddress?: string;
+        withdrawalStatus?: string;
       };
       if (typeof body.balance === "number" && Number.isFinite(body.balance)) {
         onBalanceUpdated(body.balance);
+      }
+      if (body.error === "UPGRADE_REQUIRED") {
+        setHasPaidPlan(false);
+        setMessage(null);
+        return;
       }
       if (
         body.transferCompleted &&
@@ -99,7 +156,10 @@ export default function SendRtrModal({
       ) {
         setReceipt({
           amount: String(body.amount),
-          recipientName: recipient.full_name?.trim() || "RTR member",
+          destinationType: sendMode,
+          ...(sendMode === "user"
+            ? { recipientName: recipient?.full_name?.trim() || "RTR member" }
+            : { walletAddress }),
         });
         return;
       }
@@ -119,7 +179,10 @@ export default function SendRtrModal({
       }
       setReceipt({
         amount: String(body.amount),
-        recipientName: recipient.full_name?.trim() || "RTR member",
+        destinationType: sendMode,
+        ...(sendMode === "user"
+          ? { recipientName: recipient?.full_name?.trim() || "RTR member" }
+          : { walletAddress }),
       });
     } catch {
       setMessage("Unable to complete the transfer. Check your connection and try again.");
@@ -138,46 +201,107 @@ export default function SendRtrModal({
         <header className="send-rtr-header">
           <div>
             <span className="eyebrow">PEER-TO-PEER</span>
-            <h2 id="send-rtr-title">{receipt ? "Transfer sent" : "Send RTR"}</h2>
+            <h2 id="send-rtr-title">{receipt ? receipt.destinationType === "wallet" ? "Withdrawal requested" : "Transfer sent" : "Send RTR"}</h2>
           </div>
           <button className="send-rtr-close" type="button" onClick={onClose} disabled={busy} aria-label="Close send RTR">
             <X size={19} />
           </button>
         </header>
 
+        <div className="send-destination-tabs" role="group" aria-label="RTR destination">
+          <button
+            type="button"
+            className={sendMode === "user" ? "active" : ""}
+            aria-pressed={sendMode === "user"}
+            onClick={() => { setSendMode("user"); setMessage(null); }}
+          >
+            <strong>Send to RTR User</strong>
+            <span>Instant via Email, Phone, or Account No.</span>
+          </button>
+          <button
+            type="button"
+            className={sendMode === "wallet" ? "active" : ""}
+            aria-pressed={sendMode === "wallet"}
+            onClick={() => { setSendMode("wallet"); setMessage(null); }}
+          >
+            <strong>Withdraw to Wallet</strong>
+            <span>Send RTR to external wallet address</span>
+          </button>
+        </div>
+
+        {hasPaidPlan === false && (
+          <div className="send-upgrade-required" role="alert">
+            <span className="send-upgrade-icon"><ShieldCheck size={18} /></span>
+            <div>
+              <strong>Paid plan required</strong>
+              <p>At least 1 paid Upgrade plan is required to send or withdraw RTR. The Free plan does not unlock transfers.</p>
+              <button type="button" onClick={onViewUpgradePlans}>View Upgrade Plans <ArrowUpRight size={14} /></button>
+            </div>
+          </div>
+        )}
+        {accessLoading && <div className="send-access-status" role="status">Checking Upgrade plan access...</div>}
+        {accessError && !accessLoading && <div className="send-rtr-error" role="alert">{accessError}</div>}
+
         {receipt ? (
           <div className="send-rtr-receipt" aria-live="polite">
-            <CheckCircle2 size={42} aria-hidden="true" />
-            <strong>{receipt.amount} RTR sent</strong>
-            <span>Sent to {receipt.recipientName}</span>
+            {receipt.destinationType === "wallet" ? <Wallet size={42} aria-hidden="true" /> : <CheckCircle2 size={42} aria-hidden="true" />}
+            <strong>{receipt.destinationType === "wallet" ? "Withdrawal request submitted" : `${receipt.amount} RTR sent`}</strong>
+            {receipt.destinationType === "wallet"
+              ? <span>{receipt.amount} RTR reserved for {receipt.walletAddress}. Your request is pending processing.</span>
+              : <span>Sent to {receipt.recipientName}</span>}
             <button className="auth-submit" type="button" onClick={onClose}>Done</button>
           </div>
         ) : (
           <form className="send-rtr-form" onSubmit={sendTransfer}>
-            <label>
-              Recipient
-              <input
-                type="text"
-                value={identifier}
-                onChange={(event) => {
-                  lookupRequest.current += 1;
-                  setRecipient(null);
-                  setLookupMessage(null);
-                  setIdentifier(event.target.value);
-                }}
-                placeholder="Email, Phone, or RTR Account Number"
-                autoComplete="off"
-                required
-              />
-            </label>
-            {recipient ? (
-              <div className="recipient-confirmed" role="status">
-                <CheckCircle2 size={16} />
-                <span>Recipient: {recipient.full_name?.trim() || "RTR member"}</span>
-              </div>
-            ) : lookupMessage ? (
-              <div className="send-rtr-error" role="alert">{lookupMessage}</div>
-            ) : null}
+            {sendMode === "user" ? (
+              <>
+                <label>
+                  Recipient
+                  <input
+                    type="text"
+                    value={identifier}
+                    onChange={(event) => {
+                      lookupRequest.current += 1;
+                      setRecipient(null);
+                      setLookupMessage(null);
+                      setIdentifier(event.target.value);
+                    }}
+                    placeholder="Email, Phone, or RTR Account Number"
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+                {recipient ? (
+                  <div className="recipient-confirmed" role="status">
+                    <CheckCircle2 size={16} />
+                    <span>Recipient: {recipient.full_name?.trim() || "RTR member"}</span>
+                  </div>
+                ) : lookupMessage ? (
+                  <div className="send-rtr-error" role="alert">{lookupMessage}</div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <label>
+                  Destination wallet address
+                  <input
+                    type="text"
+                    value={walletAddress}
+                    onChange={(event) => setWalletAddress(event.target.value.trim())}
+                    placeholder="0x..."
+                    autoComplete="off"
+                    spellCheck={false}
+                    required
+                  />
+                </label>
+                <div className={`wallet-destination-status${isAddress(walletAddress) ? " valid" : ""}`} role="status">
+                  <Wallet size={15} />
+                  {isAddress(walletAddress)
+                    ? "Valid EVM wallet · RTR withdrawal request"
+                    : "EVM wallet on Base · withdrawal request is pending processing"}
+                </div>
+              </>
+            )}
 
             <label>
               Amount (RTR)
@@ -185,10 +309,11 @@ export default function SendRtrModal({
                 Available: {balance === null ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 8 })} RTR
                 <button type="button" onClick={() => setAmount(maxAmount.toString())} disabled={maxAmount <= 0}>MAX</button>
               </span>
+              <span className="send-rtr-minimum">Minimum: 1 RTR</span>
               <input
                 type="number"
                 inputMode="decimal"
-                min="0"
+                min="1"
                 max={maxAmount}
                 step="any"
                 value={amount}
@@ -216,14 +341,17 @@ export default function SendRtrModal({
               type="submit"
               disabled={
                 busy ||
-                !recipient ||
+                hasPaidPlan !== true ||
+                accessLoading ||
+                (sendMode === "user" && !recipient) ||
+                (sendMode === "wallet" && !isAddress(walletAddress)) ||
                 !/^\d{6}$/.test(pin) ||
                 !Number.isFinite(Number(amount)) ||
-                Number(amount) <= 0 ||
+                Number(amount) < 1 ||
                 Number(amount) > maxAmount
               }
             >
-              {busy ? <><LoaderCircle size={17} className="animate-spin" /> Sending RTR...</> : <><ArrowUpRight size={17} /> Confirm & Send RTR</>}
+              {busy ? <><LoaderCircle size={17} className="animate-spin" /> {sendMode === "wallet" ? "Submitting request..." : "Sending RTR..."}</> : <><ArrowUpRight size={17} /> Confirm & Send RTR</>}
             </button>
           </form>
         )}

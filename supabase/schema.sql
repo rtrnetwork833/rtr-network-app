@@ -290,6 +290,61 @@ ALTER TABLE public.transactions
 ADD CONSTRAINT transactions_transfer_details_check
 CHECK (transaction_type <> 'transfer' OR (recipient_id IS NOT NULL AND amount IS NOT NULL));
 
+CREATE OR REPLACE FUNCTION public.request_rtr_wallet_withdrawal(
+    p_sender_id UUID,
+    p_wallet_address TEXT,
+    p_amount NUMERIC
+)
+RETURNS TABLE (updated_balance NUMERIC)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_balance NUMERIC;
+BEGIN
+    IF p_sender_id IS NULL OR p_wallet_address IS NULL OR p_wallet_address !~ '^0x[0-9A-Fa-f]{40}$' THEN
+        RAISE EXCEPTION 'A valid sender and wallet address are required';
+    END IF;
+    IF p_amount IS NULL OR p_amount < 1 THEN
+        RAISE EXCEPTION 'Minimum withdrawal amount is 1 RTR';
+    END IF;
+
+    UPDATE public.profiles
+    SET total_accrued_balance = total_accrued_balance - p_amount
+    WHERE id = p_sender_id
+      AND total_accrued_balance >= p_amount
+    RETURNING total_accrued_balance INTO v_balance;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Insufficient RTR balance';
+    END IF;
+
+    INSERT INTO public.transactions (
+        user_id,
+        wallet_address,
+        transaction_type,
+        status,
+        platform,
+        amount
+    )
+    VALUES (
+        p_sender_id,
+        lower(p_wallet_address),
+        'withdrawal',
+        'pending',
+        'Native',
+        p_amount
+    );
+
+    RETURN QUERY SELECT v_balance;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.request_rtr_wallet_withdrawal(UUID, TEXT, NUMERIC) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.request_rtr_wallet_withdrawal(UUID, TEXT, NUMERIC) FROM anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.request_rtr_wallet_withdrawal(UUID, TEXT, NUMERIC) TO service_role;
+
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Users can read their own transactions" ON public.transactions;
