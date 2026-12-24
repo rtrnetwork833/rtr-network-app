@@ -8,9 +8,46 @@ ADD COLUMN IF NOT EXISTS phone_e164 TEXT;
 ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS rtr_account_number TEXT;
 
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS payment_pin_hash TEXT;
+
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS preferred_language TEXT NOT NULL DEFAULT 'English';
+
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS webauthn_credential_id TEXT;
+
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_phone_e164_key
 ON public.profiles (phone_e164)
 WHERE phone_e164 IS NOT NULL;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('avatars', 'avatars', TRUE)
+ON CONFLICT (id) DO UPDATE SET public = EXCLUDED.public;
+
+DROP POLICY IF EXISTS "Public can view RTR avatars" ON storage.objects;
+CREATE POLICY "Public can view RTR avatars"
+ON storage.objects FOR SELECT USING (bucket_id = 'avatars');
+
+DROP POLICY IF EXISTS "Users can upload their own RTR avatar" ON storage.objects;
+CREATE POLICY "Users can upload their own RTR avatar"
+ON storage.objects FOR INSERT WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::TEXT
+);
+
+DROP POLICY IF EXISTS "Users can update their own RTR avatar" ON storage.objects;
+CREATE POLICY "Users can update their own RTR avatar"
+ON storage.objects FOR UPDATE USING (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::TEXT
+) WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::TEXT
+);
 
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_rtr_account_number_key
 ON public.profiles (rtr_account_number)
@@ -372,6 +409,18 @@ WHERE referral_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS profiles_referred_by_idx
 ON public.profiles (referred_by)
 WHERE referred_by IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.support_tickets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    email TEXT,
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'closed')),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
 
 CREATE TABLE IF NOT EXISTS public.referral_rewards (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

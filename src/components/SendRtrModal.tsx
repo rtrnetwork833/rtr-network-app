@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, CheckCircle2, LoaderCircle, ShieldCheck, Wallet } from "lucide-react";
 import { isAddress } from "viem";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 
 type Recipient = {
   id: string;
@@ -42,11 +43,11 @@ export default function SendRtrModal({
   const [accessLoading, setAccessLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
-  const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
   const lookupRequest = useRef(0);
+  const { requirePaymentPin } = usePaymentPin();
 
   useEffect(() => {
     let active = true;
@@ -109,14 +110,12 @@ export default function SendRtrModal({
     };
   }, [identifier, senderId, sendMode]);
 
-  async function sendTransfer(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function sendTransfer(paymentPin: string) {
     if (
       busy ||
       hasPaidPlan !== true ||
       !amount ||
       Number(amount) < 1 ||
-      !/^\d{6}$/.test(pin) ||
       (sendMode === "user" && !recipient) ||
       (sendMode === "wallet" && !isAddress(walletAddress))
     ) return;
@@ -127,8 +126,8 @@ export default function SendRtrModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sendMode === "user"
-          ? { destinationType: "user", recipientId: recipient?.id, amount, pin }
-          : { destinationType: "wallet", walletAddress, amount, pin }),
+          ? { destinationType: "user", recipientId: recipient?.id, amount, paymentPin }
+          : { destinationType: "wallet", walletAddress, amount, paymentPin }),
       });
       const body = await response.json() as {
         amount?: number | string;
@@ -167,7 +166,7 @@ export default function SendRtrModal({
         if (response.status === 429 && typeof body.retryAfterSeconds === "number") {
           const minutes = String(Math.floor(body.retryAfterSeconds / 60)).padStart(2, "0");
           const seconds = String(body.retryAfterSeconds % 60).padStart(2, "0");
-          setMessage(`Too many incorrect PIN attempts. Try again in ${minutes}:${seconds}.`);
+          setMessage(`Too many incorrect Payment PIN attempts. Try again in ${minutes}:${seconds}.`);
         } else {
           setMessage(body.error || "Unable to complete the RTR transfer.");
         }
@@ -189,6 +188,11 @@ export default function SendRtrModal({
     } finally {
       setBusy(false);
     }
+  }
+
+  function requestTransfer(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void requirePaymentPin((paymentPin) => sendTransfer(paymentPin));
   }
 
   const maxAmount = Math.max(0, balance ?? 0);
@@ -250,7 +254,7 @@ export default function SendRtrModal({
             <button className="auth-submit" type="button" onClick={onClose}>Done</button>
           </div>
         ) : (
-          <form className="send-rtr-form" onSubmit={sendTransfer}>
+          <form className="send-rtr-form" onSubmit={requestTransfer}>
             {sendMode === "user" ? (
               <>
                 <label>
@@ -320,19 +324,6 @@ export default function SendRtrModal({
                 required
               />
             </label>
-            <label>
-              Confirm with 6-digit PIN
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="new-password"
-                maxLength={6}
-                pattern="[0-9]{6}"
-                value={pin}
-                onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                required
-              />
-            </label>
             {message && <div className="send-rtr-error" role="alert">{message}</div>}
             <button
               className="auth-submit send-rtr-submit"
@@ -343,7 +334,6 @@ export default function SendRtrModal({
                 accessLoading ||
                 (sendMode === "user" && !recipient) ||
                 (sendMode === "wallet" && !isAddress(walletAddress)) ||
-                !/^\d{6}$/.test(pin) ||
                 !Number.isFinite(Number(amount)) ||
                 Number(amount) < 1 ||
                 Number(amount) > maxAmount

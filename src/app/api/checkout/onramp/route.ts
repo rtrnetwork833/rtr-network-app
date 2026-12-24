@@ -1,5 +1,6 @@
 import { getAddress, isAddress } from "viem";
 import { NextResponse } from "next/server";
+import { checkPaymentPin } from "@/lib/auth/payment-pin";
 import { createClient } from "@/lib/supabase/server";
 
 interface MeldWidgetResponse {
@@ -54,11 +55,23 @@ export async function POST(request: Request) {
 
   // Optional JSON body may specify the checkout direction (BUY for deposits,
   // SELL for withdrawals) and currency pair. Defaults preserve on-ramp behavior.
-  let requestBody: { transactionType?: unknown; walletAddress?: unknown } = {};
+  let requestBody: { transactionType?: unknown; walletAddress?: unknown; paymentPin?: unknown } = {};
   try {
     requestBody = (await request.json()) as typeof requestBody;
   } catch {
     requestBody = {};
+  }
+  const paymentPinResult = await checkPaymentPin(request, user.id, requestBody.paymentPin);
+  if (!paymentPinResult.ok) {
+    return NextResponse.json(
+      {
+        error: paymentPinResult.error,
+        ...(paymentPinResult.retryAfterSeconds
+          ? { retryAfterSeconds: paymentPinResult.retryAfterSeconds }
+          : {}),
+      },
+      { status: paymentPinResult.status },
+    );
   }
   const sessionType = requestBody.transactionType === "SELL" ? "SELL" : "BUY";
 

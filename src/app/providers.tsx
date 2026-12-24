@@ -16,6 +16,7 @@ import {
 import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
 import { SolanaAdapter } from '@reown/appkit-adapter-solana';
 import { WagmiProvider, createStorage } from 'wagmi';
+import PaymentPinProvider from '@/components/PaymentPinProvider';
 
 const projectId = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || '';
 
@@ -75,7 +76,9 @@ export default function Providers({ children }: { children: ReactNode }) {
 
   return (
     <WagmiProvider config={wagmiAdapter.wagmiConfig} reconnectOnMount>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <PaymentPinProvider>{children}</PaymentPinProvider>
+      </QueryClientProvider>
     </WagmiProvider>
   );
 }

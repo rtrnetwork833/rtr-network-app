@@ -55,6 +55,8 @@ import WalletArchitectureModal from '@/components/WalletArchitectureModal';
 import TradingDesk from '@/components/TradingDesk';
 import PhoneNumberField from "@/components/PhoneNumberField";
 import SendRtrModal from "@/components/SendRtrModal";
+import AccountSettingsScreen from "@/components/AccountSettings";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
 type Activation = { id: string; user_id: string; tier: string; activated_at: string; expires_at: string; status?: string };
@@ -462,6 +464,7 @@ export default function Home() {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { requirePaymentPin } = usePaymentPin();
   const [user, setUser] = useState<User | null>(null);
   const [activeWalletAddress, setActiveWalletAddress] = useState<Address | null>(null);
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
@@ -801,7 +804,7 @@ export default function Home() {
     return () => { cancelled = true; };
   }, [user]);
 
-  async function activateTier(tier: string) {
+  async function activateTier(tier: string, paymentPin: string) {
     setError(null);
     let response: Response;
     let body: { activation?: Activation; error?: string };
@@ -809,7 +812,7 @@ export default function Home() {
       response = await fetch("/api/mining/activate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier }),
+        body: JSON.stringify({ tier, paymentPin }),
       });
       body = await response.json() as { activation?: Activation; error?: string };
     } catch (activationError: unknown) {
@@ -831,7 +834,7 @@ export default function Home() {
     return true;
   }
 
-  async function purchase(tier: (typeof tiers)[number]) {
+  async function purchase(tier: (typeof tiers)[number], paymentPin: string) {
     const isFreeTier = tier[0] === FREE_TIER;
     if (isFreeTier) {
       if (freeActivationPendingRef.current) return;
@@ -847,7 +850,7 @@ export default function Home() {
     }
 
     try {
-      if (await activateTier(tier[0])) {
+      if (await activateTier(tier[0], paymentPin)) {
         setView("dashboard");
       }
     } catch (purchaseError: unknown) {
@@ -914,7 +917,21 @@ export default function Home() {
 
   if (splashVisible) return <SplashGate exiting={splashExiting} />;
   if (!user) return <AuthOverlay />;
-  if (pathname === "/settings") return <AccountSettings profileName={profileName} avatar={avatar} onBack={() => router.push("/")} onSignOut={signOut} />;
+  if (pathname === "/settings") return (
+    <AccountSettingsScreen
+      userId={user.id}
+      email={user.email ?? null}
+      profileName={profileName}
+      avatar={avatar}
+      onBack={() => router.push("/")}
+      onSignOut={signOut}
+      onAvatarChanged={setAvatar}
+      onOpenTasks={() => {
+        changeTab("game");
+        router.push("/");
+      }}
+    />
+  );
 
   return (
     <main className="app-shell" data-build={BUILD_TIMESTAMP}>
@@ -943,7 +960,7 @@ export default function Home() {
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
         {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} onBalanceUpdated={(updatedBalance) => { setBalance(updatedBalance); setBalanceLoadedAt(Date.now()); }} onViewUpgradePlans={() => changeTab("upgrades")} />}
-        {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
+        {view === "upgrades" && <Upgrades onPurchase={purchase} requirePaymentPin={requirePaymentPin} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <TradingDesk />}
         {view === "game" && <PlaceholderView icon={<Gamepad2 />} title="Node quests" text="Complete community missions to unlock bonus points." />}
@@ -1673,7 +1690,7 @@ function SplashGate({ exiting }: { exiting: boolean }) {
   return <main className={`app-shell auth-loading${exiting ? " splash-exiting" : ""}`} aria-label="Loading RTR Network"><img className="splash-logo" src="/logo.png" alt="RTR Network shield" /></main>;
 }
 
-function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurchase: (tier: (typeof tiers)[number]) => Promise<void>; activations: Activation[]; isFreeActivationPending: boolean }) {
+function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivationPending }: { onPurchase: (tier: (typeof tiers)[number], paymentPin: string) => Promise<void>; requirePaymentPin: (action: (paymentPin: string) => Promise<void>) => Promise<void>; activations: Activation[]; isFreeActivationPending: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   const [showHardwareSpec, setShowHardwareSpec] = useState(false);
   const hardwareHistoryPushed = useRef(false);
@@ -1759,7 +1776,7 @@ function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurc
               <button
                 className="tier-button"
                 disabled={freeButtonDisabled}
-                onClick={() => void onPurchase(tier)}
+                onClick={() => void requirePaymentPin((paymentPin) => onPurchase(tier, paymentPin))}
               >
                 {buttonLabel}
                 {!(isFreeTier && isFreeNodeActive) && <ArrowUpRight size={16} />}
@@ -1821,11 +1838,6 @@ function Upgrades({ onPurchase, activations, isFreeActivationPending }: { onPurc
       )}
     </div>
   );
-}
-
-function AccountSettings({ profileName, avatar, onBack, onSignOut }: { profileName: string | null; avatar: string | null; onBack: () => void; onSignOut: () => void }) {
-  const settings = [["Two-Factor", ShieldCheck], ["Face ID Login", LockKeyhole], ["Change Password", KeyRound], ["Tasks", Check], ["Whitepaper", ArrowUpRight]] as const;
-  return <main className="app-shell settings-shell"><header className="topbar"><button className="settings-back" onClick={onBack} aria-label="Back to dashboard"><ChevronRight size={20} /></button><strong className="settings-top-title">Account Settings</strong><div className="avatar-button" aria-hidden="true">{avatar ? <img src={avatar} alt="" /> : <UserRound size={20} />}</div></header><section className="settings-content"><div className="settings-identity"><div className="settings-avatar">{avatar ? <img src={avatar} alt="Profile" /> : <UserRound size={28} />}</div><span className="eyebrow">ACCOUNT SECURITY</span><h1>Account Settings</h1><p>{profileName || "RTR Network member"}</p></div><div className="settings-list">{settings.map(([label, Icon]) => <button className="settings-row" key={label}><span><Icon size={18} />{label}</span><ChevronRight size={16} /></button>)}<button className="settings-row settings-signout" onClick={onSignOut}><span><LogOut size={18} />Sign out</span><ChevronRight size={16} /></button></div></section></main>;
 }
 
 function AuthOverlay() {

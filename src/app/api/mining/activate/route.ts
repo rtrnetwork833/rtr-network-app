@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { checkPaymentPin } from "@/lib/auth/payment-pin";
 import { cycleSecondsForTier, FREE_TIER } from "@/lib/mining";
 import { createClient } from "@/lib/supabase/server";
 
@@ -17,7 +18,7 @@ function getActivationSchemaError(error: { code?: string }) {
 }
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => ({})) as { tier?: unknown; paymentPin?: unknown };
   if (!body.tier || typeof body.tier !== "string" || cycleSecondsForTier(body.tier) === null) {
     return NextResponse.json({ error: "A valid tier is required." }, { status: 400 });
   }
@@ -25,6 +26,19 @@ export async function POST(request: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+
+  const paymentPinResult = await checkPaymentPin(request, user.id, body.paymentPin);
+  if (!paymentPinResult.ok) {
+    return NextResponse.json(
+      {
+        error: paymentPinResult.error,
+        ...(paymentPinResult.retryAfterSeconds
+          ? { retryAfterSeconds: paymentPinResult.retryAfterSeconds }
+          : {}),
+      },
+      { status: paymentPinResult.status },
+    );
+  }
 
   if (body.tier === FREE_TIER) {
     const { data: activeFreeActivation, error: freeActivationError } = await supabase

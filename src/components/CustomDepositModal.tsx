@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAppKit, useAppKitAccount, useAppKitState } from "@reown/appkit/react";
 import { resolveProfileWalletAddress } from "@/lib/profile-wallet";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 import { createClient } from "@/lib/supabase/client";
 import {
   ArrowDownCircle,
@@ -189,6 +190,7 @@ export default function CustomDepositModal({
   userProfileId,
   onClose,
 }: CustomDepositModalProps) {
+  const { requirePaymentPin } = usePaymentPin();
   const [view, setView] = useState<DepositView>(getStoredDepositView);
   const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle");
   const [onrampError, setOnrampError] = useState("");
@@ -452,7 +454,7 @@ export default function CustomDepositModal({
     }
   };
 
-  const openMeldSandbox = async (walletAddress: string) => {
+  const openMeldSandbox = async (walletAddress: string, paymentPin: string) => {
     try {
       const response = await fetch("/api/checkout/onramp", {
         method: "POST",
@@ -462,6 +464,7 @@ export default function CustomDepositModal({
           transactionType: "BUY",
           destinationCurrencyCode: "USDC_BASE",
           sourceCurrencyCode: "NGN",
+          paymentPin,
         }),
       });
       const data = (await response.json().catch(() => null)) as {
@@ -502,7 +505,7 @@ export default function CustomDepositModal({
     }
   };
 
-  const continueToOnramp = async () => {
+  const continueToOnramp = async (paymentPin: string) => {
     setOnrampError("");
     if (!isConnected || !appKitAddress) {
       updateView("methods");
@@ -560,7 +563,7 @@ export default function CustomDepositModal({
 
       // Launch the verified Meld Sandbox checkout in a new tab via the
       // backend-minted session URL.
-      await openMeldSandbox(dbWalletAddress || profileAddress || appKitAddress || userWalletAddress);
+      await openMeldSandbox(dbWalletAddress || profileAddress || appKitAddress || userWalletAddress, paymentPin);
     } catch (error) {
       console.error("Failed to open Reown on-ramp:", error);
       setOnrampError(error instanceof Error ? error.message : "Unable to open the on-ramp.");
@@ -717,7 +720,7 @@ export default function CustomDepositModal({
                 <button
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#3b82f6] px-4 py-3.5 font-bold text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={isLoggingPayment}
-                  onClick={() => void continueToOnramp()}
+                  onClick={() => void requirePaymentPin(continueToOnramp)}
                   type="button"
                 >
                   {isLoggingPayment ? "Preparing secure payment..." : "Continue to payment"}

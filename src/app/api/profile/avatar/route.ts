@@ -3,8 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
   const contentType = request.headers.get("content-type") || "";
-  if (!contentType.startsWith("image/")) {
-    return NextResponse.json({ error: "An image upload is required." }, { status: 415 });
+  if (contentType !== "image/webp" && contentType !== "image/jpeg") {
+    return NextResponse.json({ error: "Upload a WebP or JPEG profile image." }, { status: 415 });
   }
 
   const supabase = await createClient();
@@ -12,13 +12,14 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 
   const file = await request.blob();
-  if (!file.size || !file.type.startsWith("image/")) {
-    return NextResponse.json({ error: "An image upload is required." }, { status: 415 });
+  if (!file.size || file.size > 2 * 1024 * 1024 || file.type !== contentType) {
+    return NextResponse.json({ error: "Profile images must be WebP or JPEG and no larger than 2 MB." }, { status: 413 });
   }
 
-  const path = `${user.id}/avatar.png`;
+  const extension = contentType === "image/webp" ? "webp" : "jpg";
+  const path = `${user.id}/avatar.${extension}`;
   const { error: uploadError } = await supabase.storage.from("avatars").upload(path, file, {
-    contentType: file.type,
+    contentType,
     upsert: true,
   });
   if (uploadError) return NextResponse.json({ error: "Unable to save the profile picture." }, { status: 500 });

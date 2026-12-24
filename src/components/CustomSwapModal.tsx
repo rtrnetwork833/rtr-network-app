@@ -30,6 +30,7 @@ import {
 import { useAppKitAccount } from "@reown/appkit/react";
 import { arbitrum, base, bsc, mainnet, optimism, polygon } from "wagmi/chains";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 
 interface CustomSwapModalProps {
   activeWalletAddress: `0x${string}` | null;
@@ -165,6 +166,7 @@ function TokenIcon({ token }: { token?: LifiToken }) {
 }
 
 export default function CustomSwapModal({ activeWalletAddress, onClose }: CustomSwapModalProps) {
+  const { requirePaymentPin } = usePaymentPin();
   const [view, setView] = useState<ModalView>("convert");
   const [fromChainId, setFromChainId] = useState<number>(base.id);
   const [toChainId, setToChainId] = useState<number>(base.id);
@@ -530,7 +532,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
     setQuoteError("");
   };
 
-  const executeSwap = async () => {
+  const executeSwap = async (_paymentPin: string) => {
     if (!quote?.transactionRequest || !balanceAddress) {
       setActionError("A valid swap quote is required before executing.");
       return;
@@ -809,7 +811,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
                   setActionError("");
                   setTxHash("");
                   setView("history");
-                  void executeSwap();
+                  void requirePaymentPin(executeSwap);
                 }}
                 type="button"
               >

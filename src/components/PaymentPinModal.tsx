@@ -1,0 +1,129 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { LockKeyhole, ShieldCheck, X } from "lucide-react";
+
+export type PaymentPinMode = "verify" | "setup" | "change";
+
+type PaymentPinModalProps = {
+  mode: PaymentPinMode;
+  busy: boolean;
+  error: string | null;
+  onClose?: () => void;
+  onSubmit: (pin: string, confirmation: string, currentPin: string) => void;
+};
+
+export default function PaymentPinModal({
+  mode,
+  busy,
+  error,
+  onClose,
+  onSubmit,
+}: PaymentPinModalProps) {
+  const [pin, setPin] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
+  const pinRef = useRef<HTMLInputElement>(null);
+  const isVerify = mode === "verify";
+  const isChange = mode === "change";
+
+  useEffect(() => {
+    pinRef.current?.focus();
+  }, [mode]);
+
+  return (
+    <div className="payment-pin-backdrop" role="presentation">
+      <section
+        className="payment-pin-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="payment-pin-title"
+      >
+        {onClose && (
+          <button
+            className="payment-pin-close"
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close Payment PIN"
+          >
+            <X size={18} />
+          </button>
+        )}
+        <div className="payment-pin-icon">
+          {isVerify ? <ShieldCheck size={23} /> : <LockKeyhole size={23} />}
+        </div>
+        <span className="eyebrow">ACCOUNT SECURITY</span>
+        <h2 id="payment-pin-title">
+          {isVerify ? "Confirm Payment PIN" : isChange ? "Change Payment PIN" : "Create 6-Digit Payment PIN"}
+        </h2>
+        <p>
+          {isVerify
+            ? "Verify your Payment PIN to continue with this transaction."
+            : "This separate PIN protects transfers, withdrawals, and other financial actions."}
+        </p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit(pin, confirmation, currentPin);
+          }}
+        >
+          {isChange && (
+            <label>
+              Current Payment PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={6}
+                value={currentPin}
+                onChange={(event) => setCurrentPin(event.target.value.replace(/\D/g, ""))}
+                required
+              />
+            </label>
+          )}
+          <label>
+            {isVerify ? "6-Digit Payment PIN" : "New 6-Digit Payment PIN"}
+            <input
+              ref={pinRef}
+              type="password"
+              inputMode="numeric"
+              autoComplete={isVerify ? "current-password" : "new-password"}
+              maxLength={6}
+              value={pin}
+              onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
+              required
+            />
+          </label>
+          {!isVerify && (
+            <label>
+              Confirm Payment PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={6}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, ""))}
+                required
+              />
+            </label>
+          )}
+          {error && <p className="payment-pin-error" role="alert">{error}</p>}
+          <button
+            className="payment-pin-submit"
+            type="submit"
+            disabled={
+              busy ||
+              pin.length !== 6 ||
+              (!isVerify && confirmation.length !== 6) ||
+              (isChange && currentPin.length !== 6)
+            }
+          >
+            {busy ? "Please wait..." : isVerify ? "VERIFY & CONTINUE" : isChange ? "UPDATE PAYMENT PIN" : "CREATE & CONTINUE"}
+          </button>
+        </form>
+      </section>
+    </div>
+  );
+}

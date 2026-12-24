@@ -1,7 +1,7 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
-import { clientKey, clearFailures, lockoutRemainingMs, MAX_PIN_ATTEMPTS, PIN_LOCKOUT_WINDOW_SECONDS, recordFailure } from "@/lib/auth/login-rate-limit";
+import { checkPaymentPin } from "@/lib/auth/payment-pin";
 import { hasPaidUpgradePlan } from "@/lib/paid-upgrade";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (typeof body !== "object" || body === null) {
     return NextResponse.json({ error: "Enter a valid transfer request." }, { status: 400 });
   }
-  const { destinationType, recipientId, walletAddress, amount, pin } = body as Record<string, unknown>;
+  const { destinationType, recipientId, walletAddress, amount, paymentPin } = body as Record<string, unknown>;
   const sendType = destinationType === undefined ? "user" : destinationType;
   const amountText = typeof amount === "string"
     ? amount.trim()
@@ -38,10 +38,10 @@ export async function POST(request: Request) {
   if (
     (sendType === "user" && (typeof recipientId !== "string" || recipientId === user.id)) ||
     (sendType === "wallet" && (typeof walletAddress !== "string" || !isAddress(walletAddress))) ||
-    typeof pin !== "string" ||
-    !/^\d{6}$/.test(pin)
+    typeof paymentPin !== "string" ||
+    !/^\d{6}$/.test(paymentPin)
   ) {
-    return NextResponse.json({ error: "Enter a different recipient or valid wallet address, and your 6-digit PIN." }, { status: 400 });
+    return NextResponse.json({ error: "Enter a different recipient or valid wallet address, and your 6-digit Payment PIN." }, { status: 400 });
   }
 
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -53,16 +53,18 @@ export async function POST(request: Request) {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  const { data: sender, error: senderError } = await supabase
-    .from("profiles")
-    .select("email")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (senderError) {
-    console.error("Transfer sender profile lookup failed:", senderError);
-    return NextResponse.json({ error: "Unable to verify your RTR account." }, { status: 500 });
+  const paymentPinResult = await checkPaymentPin(request, user.id, paymentPin);
+  if (!paymentPinResult.ok) {
+    return NextResponse.json(
+      {
+        error: paymentPinResult.error,
+        ...(paymentPinResult.retryAfterSeconds
+          ? { retryAfterSeconds: paymentPinResult.retryAfterSeconds }
+          : {}),
+      },
+      { status: paymentPinResult.status },
+    );
   }
-  if (!sender?.email) return NextResponse.json({ error: "Your RTR account profile is unavailable." }, { status: 404 });
 
   const paidPlan = await hasPaidUpgradePlan(supabase, user.id);
   if (paidPlan.error) {
@@ -75,33 +77,6 @@ export async function POST(request: Request) {
       message: "Purchase at least 1 plan on the Upgrades tab to unlock RTR transfers.",
     }, { status: 403 });
   }
-
-  const attemptKey = clientKey(request, sender.email.toLowerCase());
-  const remainingMs = lockoutRemainingMs(attemptKey);
-  if (remainingMs > 0) {
-    return NextResponse.json({
-      error: "RATE_LIMITED",
-      retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
-    }, { status: 429 });
-  }
-
-  const { error: pinError } = await supabase.auth.signInWithPassword({
-    email: sender.email,
-    password: pin,
-  });
-  if (pinError) {
-    const failures = recordFailure(attemptKey);
-    const remainingAttempts = MAX_PIN_ATTEMPTS - failures;
-    if (remainingAttempts <= 0) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil(lockoutRemainingMs(attemptKey) / 1000) || PIN_LOCKOUT_WINDOW_SECONDS,
-      );
-      return NextResponse.json({ error: "RATE_LIMITED", retryAfterSeconds }, { status: 429 });
-    }
-    return NextResponse.json({ error: "Incorrect PIN.", remainingAttempts }, { status: 401 });
-  }
-  clearFailures(attemptKey);
 
   let pendingTransactionId: string | null = null;
   if (sendType === "wallet") {

@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import CustomSwapModal from "@/components/CustomSwapModal";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 import { resolveProfileWalletAddress } from "@/lib/profile-wallet";
 
 interface VaultStrategist {
@@ -246,6 +247,7 @@ async function fetchVaultEquities(user: string): Promise<VaultEquity[]> {
 }
 
 export default function TradingDesk() {
+  const { requirePaymentPin } = usePaymentPin();
   const { address, chainId } = useAccount();
   const { address: appKitAddress } = useAppKitAccount();
   const { open } = useAppKit();
@@ -352,7 +354,7 @@ export default function TradingDesk() {
     }
   };
 
-  const executeDeposit = async () => {
+  const executeDeposit = async (_paymentPin: string) => {
     if (!selected || !walletAddress || allocationValue <= 0) return;
     setExecuting(true);
     setActionError("");
@@ -399,7 +401,7 @@ export default function TradingDesk() {
     }
   };
 
-  const executeWithdrawal = async (vaultAddress: string, equityUsd: number) => {
+  const executeWithdrawal = async (vaultAddress: string, equityUsd: number, _paymentPin: string) => {
     if (!walletAddress || equityUsd <= 0) return;
     setExecuting(true);
     setActionError("");
@@ -658,7 +660,7 @@ export default function TradingDesk() {
                   <button
                     className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-2.5 text-sm font-bold text-emerald-300 transition-colors hover:bg-emerald-400/20 disabled:opacity-50"
                     disabled={executing}
-                    onClick={() => void executeWithdrawal(position.vaultAddress, position.equityUsd)}
+                    onClick={() => void requirePaymentPin((paymentPin) => executeWithdrawal(position.vaultAddress, position.equityUsd, paymentPin))}
                     type="button"
                   >
                     {executing ? (
@@ -815,7 +817,7 @@ export default function TradingDesk() {
           <button
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#3b82f6] px-4 py-3.5 font-bold text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:opacity-60"
             disabled={executing || isApproving || isSwitchingChain}
-            onClick={() => void executeDeposit()}
+            onClick={() => void requirePaymentPin(executeDeposit)}
             type="button"
           >
             {executing || isApproving || isSwitchingChain ? (

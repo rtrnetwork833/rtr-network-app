@@ -26,6 +26,7 @@ import {
 } from "viem";
 import { arbitrum, base, bsc, mainnet, optimism, polygon } from "wagmi/chains";
 import { createProfileTransaction } from "@/lib/profile-transactions";
+import { usePaymentPin } from "@/components/PaymentPinProvider";
 import {
   AlertCircle,
   ArrowLeft,
@@ -211,6 +212,7 @@ function conciseAmount(value: bigint, decimals: number, precision = 6) {
 }
 
 export default function CustomSendModal({ onClose }: CustomSendModalProps) {
+  const { requirePaymentPin } = usePaymentPin();
   const { address, chainId, isConnected } = useAccount();
   const { address: appKitAddress, isConnected: isAppKitConnected } = useAppKitAccount();
   const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
@@ -701,7 +703,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     setScreen("review");
   };
 
-  const handleFiatWithdrawal = async () => {
+  const handleFiatWithdrawal = async (paymentPin: string) => {
     if (isGeneratingWithdrawal) return;
     setSendError("");
 
@@ -723,7 +725,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
       const response = await fetch("/api/checkout/offramp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ paymentPin }),
         cache: "no-store",
       });
       const body: unknown = await response.json().catch(() => null);
@@ -761,7 +763,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
     }
   };
 
-  const handleSend = async () => {
+  const handleSend = async (_paymentPin: string) => {
     setSendError("");
     if (!walletSessionConnected || !selectedToken || !destinationLooksValid || amountValue === null || !validForm) {
       setSendError("Check the destination, amount, and available balance before continuing.");
@@ -874,7 +876,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                   aria-busy={isGeneratingWithdrawal}
                   className="group flex w-full items-center gap-4 rounded-2xl border border-[#1e293b] bg-[#16223f] p-4 text-left transition-all duration-200 hover:border-[#3b82f6] hover:bg-[#192949] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6] disabled:cursor-not-allowed disabled:opacity-70 sm:p-5"
                   disabled={isGeneratingWithdrawal}
-                  onClick={() => void handleFiatWithdrawal()}
+                  onClick={() => void requirePaymentPin(handleFiatWithdrawal)}
                   type="button"
                 >
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#1e293b] bg-[#0d1527] text-white transition-colors group-hover:border-blue-500/50">
@@ -1346,7 +1348,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
                   gasPrice.isError ||
                   transactionPending
                 }
-                onClick={handleSend}
+                onClick={() => void requirePaymentPin(handleSend)}
                 type="button"
               >
                 {transactionPending ? (
