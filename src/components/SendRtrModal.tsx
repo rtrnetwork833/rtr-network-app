@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CheckCircle2, LoaderCircle, ShieldCheck, Wallet, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CheckCircle2, LoaderCircle, ShieldCheck, Wallet } from "lucide-react";
 import { isAddress } from "viem";
 
 type Recipient = {
@@ -194,18 +194,16 @@ export default function SendRtrModal({
   const maxAmount = Math.max(0, balance ?? 0);
 
   return (
-    <div className="send-rtr-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !busy) onClose();
-    }}>
+    <div className="send-rtr-screen">
       <section className="send-rtr-modal" role="dialog" aria-modal="true" aria-labelledby="send-rtr-title">
         <header className="send-rtr-header">
-          <div>
-            <span className="eyebrow">PEER-TO-PEER</span>
-            <h2 id="send-rtr-title">{receipt ? receipt.destinationType === "wallet" ? "Withdrawal requested" : "Transfer sent" : "Send RTR"}</h2>
-          </div>
-          <button className="send-rtr-close" type="button" onClick={onClose} disabled={busy} aria-label="Close send RTR">
-            <X size={19} />
+          <button className="send-rtr-back" type="button" onClick={onClose} disabled={busy} aria-label="Back from Send RTR">
+            <ArrowLeft size={19} />
           </button>
+          <div className="send-rtr-title-group">
+            <span className="eyebrow">PEER-TO-PEER</span>
+            <h2 id="send-rtr-title">Send RTR</h2>
+          </div>
         </header>
 
         <div className="send-destination-tabs" role="group" aria-label="RTR destination">
@@ -337,7 +335,7 @@ export default function SendRtrModal({
             </label>
             {message && <div className="send-rtr-error" role="alert">{message}</div>}
             <button
-              className="auth-submit"
+              className="auth-submit send-rtr-submit"
               type="submit"
               disabled={
                 busy ||
