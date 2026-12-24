@@ -1840,9 +1840,29 @@ function AuthOverlay() {
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
+  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
+
+  // Live MM:SS lockout countdown — ticks once per second and auto-unlocks
+  // (clears the banner and refocuses the PIN field) at zero.
+  const lockoutActive = lockoutSecondsLeft > 0;
+  const wasLockedOut = useRef(false);
+  useEffect(() => {
+    if (!lockoutActive) {
+      if (wasLockedOut.current) {
+        wasLockedOut.current = false;
+        window.requestAnimationFrame(() => pinInput.current?.focus());
+      }
+      return;
+    }
+    wasLockedOut.current = true;
+    const timer = window.setInterval(() => {
+      setLockoutSecondsLeft((seconds) => Math.max(0, seconds - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutActive]);
 
   // Resolve a Turnstile token without ever throwing into the submit catch:
   // reuse a ready token instantly, otherwise execute + await the widget.
@@ -2033,9 +2053,17 @@ function AuthOverlay() {
        headers: { "Content-Type": "application/json" },
        body: JSON.stringify({ email: email.trim(), pin: submittedPin }),
      });
-     const payload = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; error?: string };
+     const payload = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; error?: string; retryAfterSeconds?: number; remainingAttempts?: number };
+     if (response.status === 429 || payload.error === "RATE_LIMITED") {
+       const seconds = typeof payload.retryAfterSeconds === "number" && payload.retryAfterSeconds > 0 ? payload.retryAfterSeconds : 600;
+       setLockoutSecondsLeft(seconds);
+       setMessage(null);
+       return;
+     }
      if (!response.ok || !payload.access_token || !payload.refresh_token) {
-       setMessage(payload.error || "Incorrect email or PIN");
+       const baseMessage = payload.error || "Incorrect email or PIN";
+       const remaining = typeof payload.remainingAttempts === "number" ? payload.remainingAttempts : null;
+       setMessage(remaining !== null && remaining <= 2 ? `${baseMessage} (${remaining} attempt${remaining === 1 ? "" : "s"} remaining)` : baseMessage);
        window.requestAnimationFrame(() => pinInput.current?.focus());
        return;
      }
@@ -2284,9 +2312,25 @@ function AuthOverlay() {
           </label>
           <label>6-digit PIN
             <div className="pin-input-wrap">
-              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
+              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} disabled={lockoutSecondsLeft > 0} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
+          {lockoutSecondsLeft > 0 && (
+            <div role="alert" style={{ background: "linear-gradient(135deg, rgba(127, 29, 29, 0.35), rgba(120, 53, 15, 0.28))", border: "1px solid rgba(251, 191, 36, 0.35)", borderRadius: "12px", padding: "14px 16px", margin: "12px 0", boxSizing: "border-box" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#fcd34d" }}>
+                  <LockKeyhole size={15} aria-hidden="true" />
+                  Too many incorrect PIN attempts
+                </span>
+                <span style={{ fontSize: "12px", fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "#fbbf24", background: "rgba(251, 191, 36, 0.12)", border: "1px solid rgba(251, 191, 36, 0.3)", borderRadius: "8px", padding: "3px 8px", whiteSpace: "nowrap" }}>
+                  Try again in {String(Math.floor(lockoutSecondsLeft / 60)).padStart(2, "0")}:{String(lockoutSecondsLeft % 60).padStart(2, "0")}
+                </span>
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: "11px", lineHeight: 1.5, color: "#a8b8c4" }}>
+                Your account is safe. For your security, login is temporarily paused after multiple incorrect PIN attempts. You will be able to log in again automatically once the countdown finishes.
+              </p>
+            </div>
+          )}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
           <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
@@ -2296,7 +2340,7 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>

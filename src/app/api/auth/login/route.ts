@@ -14,10 +14,11 @@ function clientKey(request: Request, email: string) {
   return `${ip}:${email}`;
 }
 
-function isRateLimited(key: string) {
+function lockoutRemainingMs(key: string) {
   const now = Date.now();
   const entry = failedAttempts.get(key);
-  return Boolean(entry && entry.resetAt > now && entry.count >= MAX_FAILED_ATTEMPTS);
+  if (!entry || entry.resetAt <= now || entry.count < MAX_FAILED_ATTEMPTS) return 0;
+  return entry.resetAt - now;
 }
 
 function recordFailure(key: string) {
@@ -25,9 +26,10 @@ function recordFailure(key: string) {
   const entry = failedAttempts.get(key);
   if (!entry || entry.resetAt <= now) {
     failedAttempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-  } else {
-    entry.count += 1;
+    return 1;
   }
+  entry.count += 1;
+  return entry.count;
 }
 
 export async function POST(request: Request) {
@@ -44,9 +46,13 @@ export async function POST(request: Request) {
     }
 
     const key = clientKey(request, cleanEmail);
-    if (isRateLimited(key)) {
+    const remainingMs = lockoutRemainingMs(key);
+    if (remainingMs > 0) {
       return NextResponse.json(
-        { error: "Too many attempts. Please try again in a few minutes." },
+        {
+          error: "RATE_LIMITED",
+          retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+        },
         { status: 429 },
       );
     }
@@ -70,9 +76,12 @@ export async function POST(request: Request) {
     });
 
     if (error || !data.session) {
-      recordFailure(key);
+      const failures = recordFailure(key);
       return NextResponse.json(
-        { error: "Incorrect email or PIN" },
+        {
+          error: "Incorrect email or PIN",
+          remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - failures),
+        },
         { status: 401 },
       );
     }
