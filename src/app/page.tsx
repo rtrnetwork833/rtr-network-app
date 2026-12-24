@@ -1840,25 +1840,9 @@ function AuthOverlay() {
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
-  const [pendingLoginPin, setPendingLoginPin] = useState<string | null>(null);
-  const [loginFailedAttempts, setLoginFailedAttempts] = useState(0);
-  const [requireCaptcha, setRequireCaptcha] = useState(false);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
-  // Risk-based fallback: normal logins skip Turnstile entirely; it only
-  // engages after repeated failures or an explicit backend REQUIRE_CAPTCHA.
-  const loginCaptchaNeeded = Boolean(turnstileSiteKey) && (requireCaptcha || loginFailedAttempts >= 2);
   const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
-
-  // The instant Turnstile issues a token after the 6th PIN digit was typed,
-  // fire the login automatically — zero extra clicks.
-  useEffect(() => {
-    if (pendingLoginPin && captchaToken) {
-      const pin = pendingLoginPin;
-      setPendingLoginPin(null);
-      void submitLogin(pin);
-    }
-  }, [pendingLoginPin, captchaToken]);
 
   // Resolve a Turnstile token without ever throwing into the submit catch:
   // reuse a ready token instantly, otherwise execute + await the widget.
@@ -1883,7 +1867,7 @@ function AuthOverlay() {
       turnstileRef.current?.execute();
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [turnstileSiteKey, captchaToken, mode, loginCaptchaNeeded]);
+  }, [turnstileSiteKey, captchaToken, mode]);
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2042,29 +2026,28 @@ function AuthOverlay() {
     setBusy(true);
     setMessage(null);
     try {
-     // Fast path: normal logins never wait on Turnstile. The widget is only
-     // resolved on-demand when risk-based escalation has engaged it.
-     let activeCaptchaToken: string | undefined;
-     if (loginCaptchaNeeded) {
-       activeCaptchaToken = await resolveCaptchaToken();
-       if (!activeCaptchaToken) {
-         setMessage("Security verification timed out. Please try again.");
-         resetCaptcha();
-         return;
-       }
+     // Instant login: the server route verifies the PIN and returns a session
+     // directly — no Turnstile wait on the returning-user path.
+     const response = await fetch("/api/auth/login", {
+       method: "POST",
+       headers: { "Content-Type": "application/json" },
+       body: JSON.stringify({ email: email.trim(), pin: submittedPin }),
+     });
+     const payload = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; error?: string };
+     if (!response.ok || !payload.access_token || !payload.refresh_token) {
+       setMessage(payload.error || "Incorrect email or PIN");
+       window.requestAnimationFrame(() => pinInput.current?.focus());
+       return;
      }
-     const result = await supabase.auth.signInWithPassword({ email: email.trim(), password: submittedPin, options: { captchaToken: activeCaptchaToken } });
-      resetCaptcha();
-      if (result.error) {
-        const isCaptchaError = /captcha|REQUIRE_CAPTCHA/i.test(result.error.message);
-        if (isCaptchaError) setRequireCaptcha(true);
-        setLoginFailedAttempts((count) => count + 1);
-        setMessage(isCaptchaError ? "Security check failed. Please refresh and try again." : "Incorrect PIN. Try again.");
-        window.requestAnimationFrame(() => pinInput.current?.focus());
-        return;
-      }
-      setLoginFailedAttempts(0);
-      setRequireCaptcha(false);
+     const { error: sessionError } = await supabase.auth.setSession({
+       access_token: payload.access_token,
+       refresh_token: payload.refresh_token,
+     });
+     if (sessionError) {
+       setMessage("Signed in, but the session could not be restored. Please try again.");
+       return;
+     }
+     resetCaptcha();
 
       // Save email for login memory on successful login
       if (typeof window !== 'undefined') {
@@ -2301,28 +2284,19 @@ function AuthOverlay() {
           </label>
           <label>6-digit PIN
             <div className="pin-input-wrap">
-              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { if (!loginCaptchaNeeded || captchaToken) void submitLogin(pin); else setPendingLoginPin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
+              <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
-          {turnstileSiteKey && loginCaptchaNeeded && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render", appearance: "execute" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
           <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              {!loginCaptchaNeeded || captchaToken ? (
-                <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
-              ) : (
-                <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
-              )}
-              {!loginCaptchaNeeded || captchaToken ? (
-                <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
-              ) : (
-                <span style={{ fontSize: "13px", fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" }}>Verifying security...</span>
-              )}
+              <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
+              <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || (loginCaptchaNeeded && !captchaToken)}>{busy ? "Verifying secure PIN..." : pendingLoginPin ? "Logging in..." : loginCaptchaNeeded && !captchaToken ? "Verifying security..." : "Log in"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>
