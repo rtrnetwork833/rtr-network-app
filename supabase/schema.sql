@@ -3,6 +3,20 @@ ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS recovery_code TEXT;
 
 ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS phone_e164 TEXT;
+
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS rtr_account_number TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_phone_e164_key
+ON public.profiles (phone_e164)
+WHERE phone_e164 IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_rtr_account_number_key
+ON public.profiles (rtr_account_number)
+WHERE rtr_account_number IS NOT NULL;
+
+ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS wallet_address TEXT;
 
 ALTER TABLE public.profiles
@@ -229,6 +243,52 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed')),
     platform TEXT NOT NULL CHECK (platform IN ('Meld', 'Native'))
 );
+
+ALTER TABLE public.transactions
+ADD COLUMN IF NOT EXISTS id UUID DEFAULT gen_random_uuid();
+
+UPDATE public.transactions
+SET id = gen_random_uuid()
+WHERE id IS NULL;
+
+ALTER TABLE public.transactions
+ALTER COLUMN id SET DEFAULT gen_random_uuid();
+
+ALTER TABLE public.transactions
+ALTER COLUMN id SET NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS transactions_id_key
+ON public.transactions (id);
+
+ALTER TABLE public.transactions
+ADD COLUMN IF NOT EXISTS recipient_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+
+ALTER TABLE public.transactions
+ADD COLUMN IF NOT EXISTS amount NUMERIC;
+
+ALTER TABLE public.transactions
+ALTER COLUMN wallet_address DROP NOT NULL;
+
+ALTER TABLE public.transactions
+DROP CONSTRAINT IF EXISTS transactions_transaction_type_check;
+
+ALTER TABLE public.transactions
+ADD CONSTRAINT transactions_transaction_type_check
+CHECK (transaction_type IN ('deposit', 'swap', 'withdrawal', 'transfer'));
+
+ALTER TABLE public.transactions
+DROP CONSTRAINT IF EXISTS transactions_amount_positive_check;
+
+ALTER TABLE public.transactions
+ADD CONSTRAINT transactions_amount_positive_check
+CHECK (amount IS NULL OR amount > 0);
+
+ALTER TABLE public.transactions
+DROP CONSTRAINT IF EXISTS transactions_transfer_details_check;
+
+ALTER TABLE public.transactions
+ADD CONSTRAINT transactions_transfer_details_check
+CHECK (transaction_type <> 'transfer' OR (recipient_id IS NOT NULL AND amount IS NOT NULL));
 
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 

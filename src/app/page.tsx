@@ -53,6 +53,8 @@ import CustomDepositModal from '@/components/CustomDepositModal';
 import CustomActivityLedger from '@/components/CustomActivityLedger';
 import WalletArchitectureModal from '@/components/WalletArchitectureModal';
 import TradingDesk from '@/components/TradingDesk';
+import PhoneNumberField from "@/components/PhoneNumberField";
+import SendRtrModal from "@/components/SendRtrModal";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
 type Activation = { id: string; user_id: string; tier: string; activated_at: string; expires_at: string; status?: string };
@@ -940,7 +942,7 @@ export default function Home() {
 
       <section className={`content-scroll${view === "upgrades" ? " upgrades-content-scroll" : ""}`}>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} />}
+        {view === "dashboard" && <Dashboard balance={balance} balanceLoadedAt={balanceLoadedAt} balanceLoading={profileLoading} isBalanceHidden={isBalanceHidden} onToggleBalance={() => setIsBalanceHidden((hidden) => !hidden)} activations={activations} userId={user.id} onReferralCommissions={setReferralCommissions} onBalanceUpdated={(updatedBalance) => { setBalance(updatedBalance); setBalanceLoadedAt(Date.now()); }} />}
         {view === "upgrades" && <Upgrades onPurchase={purchase} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <TradingDesk />}
@@ -970,8 +972,9 @@ export default function Home() {
   );
 }
 
-function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void }) {
+function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions, onBalanceUpdated }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void; onBalanceUpdated: (balance: number) => void }) {
   const [now, setNow] = useState(() => Date.now());
+  const [showSendModal, setShowSendModal] = useState(false);
 
   // Frontend UI ticker only - visual animation, no database saves
   useEffect(() => {
@@ -1014,7 +1017,17 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
         : `$${(balance * 0.075).toFixed(2)}`;
 
   return <div className="dashboard-view">
-    <div className="balance-card"><div><div className="balance-label"><span className="eyebrow">TOTAL ACCRUED</span><button className="balance-toggle" type="button" onClick={onToggleBalance} aria-label={isBalanceHidden ? "Show balance" : "Hide balance"}>{isBalanceHidden ? <EyeOff size={16} /> : <Eye size={16} />}</button></div><strong>{displayBalance} <small>RTR</small></strong><span className="balance-fiat">{displayFiatBalance}</span></div><div className="balance-icon"><Zap size={21} /></div></div>
+    <div className="balance-card">
+      <div className="balance-card-content">
+        <div className="balance-label"><span className="eyebrow">TOTAL ACCRUED</span><button className="balance-toggle" type="button" onClick={onToggleBalance} aria-label={isBalanceHidden ? "Show balance" : "Hide balance"}>{isBalanceHidden ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
+        <strong>{displayBalance} <small>RTR</small></strong>
+        <span className="balance-fiat">{displayFiatBalance}</span>
+      </div>
+      <div className="balance-card-actions">
+        <div className="balance-icon"><Zap size={21} /></div>
+        <button className="balance-send-button" type="button" onClick={() => setShowSendModal(true)}><ArrowUpRight size={15} /> Send</button>
+      </div>
+    </div>
     <div className="section-heading"><div><span className="eyebrow">ACTIVE NODE</span><h2>{currentActivation?.tier ?? "Collection protocol"}</h2></div>{currentActivation && <span className="live-dot">LIVE</span>}</div>
     <div className="ring-wrap"><div className="progress-ring" style={{ "--progress": `${progress * 3.6}deg` } as React.CSSProperties}><div className="ring-inner"><Sparkles size={17} /><strong>{formatTime(remaining)}</strong><span>{currentActivation ? "Accumulating" : "Ready to collect"}</span></div></div></div>
     <section className="active-nodes-panel" aria-label="Active mining nodes">
@@ -1037,6 +1050,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
     <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
+    {showSendModal && <SendRtrModal balance={balance} senderId={userId} onBalanceUpdated={onBalanceUpdated} onClose={() => setShowSendModal(false)} />}
   </div>;
 }
 
@@ -1820,6 +1834,11 @@ function AuthOverlay() {
   const { open } = useAppKit();
   const [profilePreview, setProfilePreview] = useState<Profile | null>(null);
   const [mode, setMode] = useState<"login" | "signup" | "recovery">("login");
+  const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email");
+  const [loginCountryCode, setLoginCountryCode] = useState("+234");
+  const [loginPhone, setLoginPhone] = useState("");
+  const [signupCountryCode, setSignupCountryCode] = useState("+234");
+  const [signupPhone, setSignupPhone] = useState("");
   const [email, setEmail] = useState("");
   const [pinState, setPinState] = useState("");
   const [fullName, setFullName] = useState("");
@@ -1956,6 +1975,8 @@ function AuthOverlay() {
   useEffect(() => {
     const resetAuthForm = () => {
       setEmail("");
+      setLoginPhone("");
+      setSignupPhone("");
       setPinState("");
       if (pinInput.current) pinInput.current.value = "";
       setFullName("");
@@ -1982,7 +2003,7 @@ function AuthOverlay() {
   }, []);
 
   useEffect(() => {
-    if (mode !== "login" || !email.includes("@")) return;
+    if (mode !== "login" || loginMethod !== "email" || !email.includes("@")) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -1997,7 +2018,7 @@ function AuthOverlay() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [email, mode]);
+  }, [email, loginMethod, mode]);
 
   async function verifySignupCode(event: React.FormEvent) {
     event.preventDefault();
@@ -2039,7 +2060,7 @@ function AuthOverlay() {
   }
 
   async function submitLogin(pin: string) {
-    if (busy || !email.trim() || pin.length !== 6) return;
+    if (busy || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7) || pin.length !== 6) return;
     const submittedPin = pin;
     if (pinInput.current) pinInput.current.value = "";
     setPinState("");
@@ -2051,7 +2072,9 @@ function AuthOverlay() {
      const response = await fetch("/api/auth/login", {
        method: "POST",
        headers: { "Content-Type": "application/json" },
-       body: JSON.stringify({ email: email.trim(), pin: submittedPin }),
+       body: JSON.stringify(loginMethod === "email"
+         ? { email: email.trim(), pin: submittedPin }
+         : { phone: loginPhone, countryCode: loginCountryCode, pin: submittedPin }),
      });
      const payload = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; error?: string; retryAfterSeconds?: number; remainingAttempts?: number };
      if (response.status === 429 || payload.error === "RATE_LIMITED") {
@@ -2079,9 +2102,12 @@ function AuthOverlay() {
      }
      resetCaptcha();
 
+      const { data: authenticatedSession } = await supabase.auth.getSession();
+      const authenticatedEmail = authenticatedSession.session?.user.email?.trim().toLowerCase() || email.trim().toLowerCase();
+
       // Save email for login memory on successful login
       if (typeof window !== 'undefined') {
-        window.localStorage.setItem('last_logged_in_email', email.trim());
+        window.localStorage.setItem('last_logged_in_email', authenticatedEmail);
       }
 
       // Fetch wallet address from profile to enable auto-reconnection
@@ -2089,7 +2115,7 @@ function AuthOverlay() {
         const { data: profile } = await supabase
           .from('profiles')
           .select('wallet_address')
-          .eq('email', email.trim())
+          .eq('id', authenticatedSession.session?.user.id ?? "")
           .single();
         
         if (profile?.wallet_address) {
@@ -2132,6 +2158,27 @@ function AuthOverlay() {
         return;
       }
 
+      const normalizedPhone = signupPhone.replace(/\D/g, "");
+      if (normalizedPhone.length < 7 || normalizedPhone.length > 15) {
+        setMessage("Enter a phone number with 7–15 digits.");
+        return;
+      }
+
+      const phoneCheckResponse = await fetchWithTimeout("/api/auth/check-phone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: normalizedPhone, countryCode: signupCountryCode }),
+      });
+      const phoneCheck = await phoneCheckResponse.json() as { available?: boolean; error?: string };
+      if (!phoneCheckResponse.ok) {
+        setMessage(phoneCheck.error || "Unable to verify this phone number.");
+        return;
+      }
+      if (!phoneCheck.available) {
+        setMessage("This phone number / RTR Account Number is already registered.");
+        return;
+      }
+
       const activeCaptchaToken = await resolveCaptchaToken();
       if (turnstileSiteKey && !activeCaptchaToken) {
         setMessage("Security verification timed out. Please try again.");
@@ -2141,7 +2188,7 @@ function AuthOverlay() {
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
-       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth }, captchaToken: activeCaptchaToken },
+       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth, phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`, rtr_account_number: normalizedPhone.replace(/^0+/, "") }, captchaToken: activeCaptchaToken },
       });
       resetCaptcha();
       if (result.error) {
@@ -2180,11 +2227,18 @@ function AuthOverlay() {
         id: result.data.user.id,
         email: normalizedEmail,
         full_name: fullName.trim(),
+        phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`,
+        rtr_account_number: normalizedPhone.replace(/^0+/, ""),
         date_of_birth: dateOfBirth,
         referral_code: generateReferralCode(),
         ...(referredById ? { referred_by: referredById } : {}),
       }, { onConflict: "id" });
-      if (profileError && !/row-level security|permission denied/i.test(profileError.message)) {
+      if (profileError) {
+        if (/profiles_(phone_e164|rtr_account_number)_key|duplicate key/i.test(profileError.message)) {
+          setMessage("This phone number / RTR Account Number is already registered.");
+          return;
+        }
+        console.error("Unable to save new signup profile:", profileError);
         setMessage("Your account was created, but your profile could not be saved. Please contact support.");
         return;
       }
@@ -2306,29 +2360,49 @@ function AuthOverlay() {
           <p>Enter your 6-digit PIN to access your persistent node dashboard.</p>
         </div>
         <form ref={loginForm} autoComplete="off" style={{ width: "100%" }} onSubmit={(event) => { event.preventDefault(); void submitLogin(pinState); }}>
-          <label>User email
-            <div className="email-input-wrap">
-              <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => { setEmail(event.target.value); setProfilePreview(null); }} onBlur={() => saveStoredEmail(email)} required autoComplete="username" aria-label="User email address" />
-              <button type="button" className="email-visibility" onClick={() => setEmailVisible((visible) => !visible)} aria-label={emailVisible ? "Hide email address" : "Show email address"}>{emailVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-            </div>
-          </label>
+          <div className="login-method-toggle" role="group" aria-label="Sign-in method">
+            <button type="button" className={loginMethod === "email" ? "active" : ""} aria-pressed={loginMethod === "email"} onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); setProfilePreview(null); }}>Email</button>
+            <button type="button" className={loginMethod === "phone" ? "active" : ""} aria-pressed={loginMethod === "phone"} onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); setProfilePreview(null); }}>Phone / Account</button>
+          </div>
+          {loginMethod === "email" ? (
+            <>
+              <label>User email
+                <div className="email-input-wrap">
+                  <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => { setEmail(event.target.value); setProfilePreview(null); }} onBlur={() => saveStoredEmail(email)} required autoComplete="username" aria-label="User email address" />
+                  <button type="button" className="email-visibility" onClick={() => setEmailVisible((visible) => !visible)} aria-label={emailVisible ? "Hide email address" : "Show email address"}>{emailVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+                </div>
+              </label>
+              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); }}>Login with Phone / RTR Account Number</button>
+            </>
+          ) : (
+            <>
+              <PhoneNumberField
+                id="login-phone"
+                countryCode={loginCountryCode}
+                onCountryCodeChange={setLoginCountryCode}
+                phone={loginPhone}
+                onPhoneChange={setLoginPhone}
+              />
+              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); }}>Login with Email</button>
+            </>
+          )}
           <label>6-digit PIN
             <div className="pin-input-wrap">
               <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} disabled={lockoutSecondsLeft > 0} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
           </label>
           {lockoutSecondsLeft > 0 && (
-            <div role="alert" style={{ background: "linear-gradient(135deg, rgba(127, 29, 29, 0.35), rgba(120, 53, 15, 0.28))", border: "1px solid rgba(251, 191, 36, 0.35)", borderRadius: "12px", padding: "14px 16px", margin: "12px 0", boxSizing: "border-box" }}>
+            <div className="login-lockout" role="alert">
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
-                <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#fcd34d" }}>
+                <span className="login-lockout-heading">
                   <LockKeyhole size={15} aria-hidden="true" />
                   Too many incorrect PIN attempts
                 </span>
-                <span style={{ fontSize: "12px", fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "#fbbf24", background: "rgba(251, 191, 36, 0.12)", border: "1px solid rgba(251, 191, 36, 0.3)", borderRadius: "8px", padding: "3px 8px", whiteSpace: "nowrap" }}>
+                <span className="login-lockout-countdown">
                   Try again in {String(Math.floor(lockoutSecondsLeft / 60)).padStart(2, "0")}:{String(lockoutSecondsLeft % 60).padStart(2, "0")}
                 </span>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: "11px", lineHeight: 1.5, color: "#a8b8c4" }}>
+              <p className="login-lockout-note">
                 Your account is safe. For your security, login is temporarily paused after multiple incorrect PIN attempts. You will be able to log in again automatically once the countdown finishes.
               </p>
             </div>
@@ -2342,7 +2416,7 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0 || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7)}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>
@@ -2352,7 +2426,7 @@ function AuthOverlay() {
 
   const isSignup = mode === "signup";
   const isRecovery = mode === "recovery";
-  const canSubmit = Boolean(email.trim()) && (isSignup ? Boolean(fullName.trim() && dateOfBirth && pinsMatch) : Boolean(dateOfBirth));
+  const canSubmit = Boolean(email.trim()) && (isSignup ? Boolean(fullName.trim() && dateOfBirth && pinsMatch && signupPhone.length >= 7 && signupPhone.length <= 15) : Boolean(dateOfBirth));
 
   return (
     <main className="app-shell auth-shell">
@@ -2364,6 +2438,14 @@ function AuthOverlay() {
         <form autoComplete="off" onSubmit={submit}>
           {isSignup && <label>Full name<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
           <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => saveStoredEmail(email)} required autoComplete="email" /></label>
+          {isSignup && <PhoneNumberField
+            id="signup-phone"
+            countryCode={signupCountryCode}
+            onCountryCodeChange={setSignupCountryCode}
+            phone={signupPhone}
+            onPhoneChange={setSignupPhone}
+            helperNote="Your phone number is also your unique RTR Account Number for instant transfers."
+          />}
           <label className="date-field">Date of birth
             <div className="date-input-wrap">
               <input type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} required />
@@ -2395,7 +2477,7 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isSignup && !captchaToken && turnstileSiteKey ? "Verifying security..." : isRecovery ? "Send recovery code" : "Register"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isSignup && !captchaToken && turnstileSiteKey ? "Verifying security..." : isRecovery ? "Send recovery code" : "Create account"}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>Back to log in</button>
       </div>
