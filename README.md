@@ -14,6 +14,12 @@ BREVO_SENDER_NAME=RTR Network
 
 Recovery validates `profiles.email` and `profiles.date_of_birth`, stores a six-digit code in `profiles.recovery_code`, and sends it through Brevo's transactional email API. Never expose `BREVO_API_KEY` with a `NEXT_PUBLIC_` prefix.
 
+## UI translations
+
+The searchable language picker includes 250 language and regional-code options. Set the server-only `GOOGLE_TRANSLATE_API_KEY` in `.env.local` and the deployment environment to use Google Cloud Translation; enable the Cloud Translation API and billing for that project. Restrict the key to the Translation API and configure project quotas. Never expose this key with a `NEXT_PUBLIC_` prefix. Without the key, the app uses the existing MyMemory fallback, whose language coverage and free quota are limited.
+
+Only approved static UI labels are sent to translation providers. User names, email addresses, wallet addresses, and other dynamic profile values are excluded.
+
 Fiat withdrawal checkout requires server-only `MELD_SECRET_KEY` and `MELD_PUBLIC_KEY` variables. The checkout URL is minted by Meld on demand; the API secret must never be exposed to the browser. `MELD_API_BASE_URL` defaults to `https://api.meld.io` and can be set to `https://api-sb.meld.io` for sandbox. If Meld returns a custom checkout domain, set its hostname in `MELD_CHECKOUT_HOST`.
 
 The token converter uses the token list and wallet execution provided by Reown AppKit. Its native swap view handles quote review, approvals, and transaction execution using the connected wallet.

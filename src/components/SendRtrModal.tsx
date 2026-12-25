@@ -278,7 +278,12 @@ export default function SendRtrModal({
                 {recipient ? (
                   <div className="recipient-confirmed" role="status">
                     <CheckCircle2 size={16} />
-                    <span>{t("Recipient:")} {recipient.full_name?.trim() || t("RTR member")}</span>
+                    <span>
+                      {t("Recipient:")}{" "}
+                      {recipient.full_name?.trim()
+                        ? <span data-no-translate>{recipient.full_name.trim()}</span>
+                        : t("RTR member")}
+                    </span>
                   </div>
                 ) : lookupMessage ? (
                   <div className="send-rtr-error" role="alert">{lookupMessage}</div>

@@ -49,6 +49,8 @@ export const TRANSLATION_TEXT = [
   "Close language picker",
   "Search languages",
   "No matching languages.",
+  "Popular Languages",
+  "All Languages",
   "Authenticator app (TOTP)",
   "Send RTR",
   "Send to RTR User",

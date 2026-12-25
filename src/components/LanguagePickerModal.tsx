@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Check, Search, X } from "lucide-react";
 import { useTranslation } from "@/context/LanguageContext";
 import {
+  getLanguageCountryName,
   getNativeLanguageName,
   LANGUAGE_OPTIONS,
   type PreferredLanguage,
@@ -14,6 +15,26 @@ type LanguagePickerModalProps = {
   onClose: () => void;
   onSelect: (language: PreferredLanguage) => void;
 };
+
+const POPULAR_LANGUAGE_VALUES: readonly PreferredLanguage[] = [
+  "English",
+  "French",
+  "Spanish",
+  "Arabic",
+  "Portuguese",
+  "Hausa",
+  "Yoruba",
+  "Igbo",
+  "Nigerian Pidgin",
+  "Swahili",
+  "Chinese (Simplified)",
+  "Chinese (Traditional)",
+  "Hindi",
+  "German",
+  "Russian",
+  "Japanese",
+  "Korean",
+];
 
 function normalizeSearch(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
@@ -32,11 +53,42 @@ export default function LanguagePickerModal({
       .sort((left, right) => left.englishName.localeCompare(right.englishName))
       .filter((language) => {
         const nativeName = getNativeLanguageName(language);
+        const countryName = getLanguageCountryName(language);
         return !normalizedQuery ||
           normalizeSearch(language.englishName).includes(normalizedQuery) ||
-          normalizeSearch(nativeName).includes(normalizedQuery);
+          normalizeSearch(nativeName).includes(normalizedQuery) ||
+          normalizeSearch(language.code).includes(normalizedQuery) ||
+          normalizeSearch(countryName).includes(normalizedQuery);
       });
   }, [query]);
+  const popularLanguages = useMemo(
+    () => query.trim()
+      ? []
+      : POPULAR_LANGUAGE_VALUES
+        .map((value) => languages.find((language) => language.value === value))
+        .filter((language) => language !== undefined),
+    [languages, query],
+  );
+  const popularValues = useMemo(
+    () => new Set(popularLanguages.map((language) => language.value)),
+    [popularLanguages],
+  );
+  const otherLanguages = languages.filter((language) => !popularValues.has(language.value));
+
+  const renderLanguage = (language: (typeof LANGUAGE_OPTIONS)[number]) => (
+    <button
+      className={language.value === selectedLanguage ? "selected" : ""}
+      type="button"
+      key={language.value}
+      onClick={() => onSelect(language.value)}
+    >
+      <span>
+        <strong>{getNativeLanguageName(language)}</strong>
+        <small>{language.englishName} <span className="language-picker-code">{language.code}</span></small>
+      </span>
+      {language.value === selectedLanguage && <Check size={17} />}
+    </button>
+  );
 
   return (
     <div className="language-picker-backdrop" role="presentation">
@@ -66,17 +118,19 @@ export default function LanguagePickerModal({
           />
         </label>
         <div className="language-picker-list">
-          {languages.length ? languages.map((language) => (
-            <button
-              className={language.value === selectedLanguage ? "selected" : ""}
-              type="button"
-              key={language.value}
-              onClick={() => onSelect(language.value)}
-            >
-              <span><strong>{getNativeLanguageName(language)}</strong><small>{language.englishName}</small></span>
-              {language.value === selectedLanguage && <Check size={17} />}
-            </button>
-          )) : <p className="settings-muted">{t("No matching languages.")}</p>}
+          {popularLanguages.length > 0 && (
+            <>
+              <p className="language-picker-section">{t("Popular Languages")}</p>
+              {popularLanguages.map(renderLanguage)}
+            </>
+          )}
+          {otherLanguages.length > 0 && (
+            <>
+              {popularLanguages.length > 0 && <p className="language-picker-section">{t("All Languages")}</p>}
+              {otherLanguages.map(renderLanguage)}
+            </>
+          )}
+          {!languages.length && <p className="settings-muted">{t("No matching languages.")}</p>}
         </div>
       </section>
     </div>

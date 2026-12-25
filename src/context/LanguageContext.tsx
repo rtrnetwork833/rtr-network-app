@@ -6,12 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  isPreferredLanguage,
   LANGUAGE_OPTIONS,
   normalizePreferredLanguage,
   type LanguageOption,
@@ -20,7 +20,7 @@ import {
 import { isTranslationText, TRANSLATION_TEXT } from "@/lib/translation-strings";
 
 const LANGUAGE_STORAGE_KEY = "rtr_preferred_language";
-const TRANSLATION_CACHE_KEY = "rtr_translation_cache_v1";
+const LEGACY_TRANSLATION_CACHE_KEY = "rtr_translation_cache_v1";
 const CORE_TEXT = [
   "Dashboard",
   "Upgrades",
@@ -65,9 +65,11 @@ const CORE_TRANSLATIONS: Partial<Record<PreferredLanguage, readonly string[]>> =
   "Nigerian Pidgin": ["Dashboard", "Upgrade", "Market", "Trading", "Game", "Portfolio", "TOTAL WEY DON GATHER", "Send", "Nodes Wey Dey Active", "Language Wey You Prefer", "Account Settings", "Add / Change Your Payment PIN", "Active", "Never Set Am", "Log in", "Create account"],
 };
 
-const rtlLanguages = new Set(["Arabic", "Urdu", "Hebrew", "Persian"]);
+const rtlLanguageCodes = new Set(["ar", "ckb", "dv", "fa", "he", "iw", "ps", "ur", "yi"]);
 const translationCache = new Map<string, string>();
 const supabase = createClient();
+const protectedTextPattern = /^(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|0x[a-f0-9]{40}|[+-]?\d[\d:.,\s%/()-]*)$/i;
+const protectedBrandTerms = new Set(["RTR", "RTR NETWORK", "USDC", "USD", "EVM", "SOLANA", "2FA", "PIN"]);
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
@@ -75,10 +77,15 @@ function optionFor(language: PreferredLanguage): LanguageOption {
   return LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
 }
 
+function isEnglishLanguage(language: PreferredLanguage) {
+  return (optionFor(language).locale ?? optionFor(language).code).split("-")[0].toLowerCase() === "en";
+}
+
 function applyLanguageToDocument(language: PreferredLanguage) {
   const option = optionFor(language);
-  document.documentElement.lang = option.locale ?? option.code;
-  document.documentElement.dir = rtlLanguages.has(language) ? "rtl" : "ltr";
+  const languageCode = option.locale ?? option.code;
+  document.documentElement.lang = languageCode;
+  document.documentElement.dir = rtlLanguageCodes.has(languageCode.split("-")[0].toLowerCase()) ? "rtl" : "ltr";
 }
 
 function applyCachedLanguage(language: PreferredLanguage) {
@@ -90,22 +97,101 @@ function applyCachedLanguage(language: PreferredLanguage) {
   applyLanguageToDocument(language);
 }
 
+function translationStorageKey(language: PreferredLanguage) {
+  return `rtr_i18n_cache_${optionFor(language).code.toLowerCase()}`;
+}
+
+function loadTranslationCache(language: PreferredLanguage) {
+  try {
+    const languageCache = localStorage.getItem(translationStorageKey(language));
+    if (languageCache) {
+      const parsed: unknown = JSON.parse(languageCache);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        for (const [source, translated] of Object.entries(parsed)) {
+          if (isTranslationText(source) && typeof translated === "string") {
+            translationCache.set(`${language}:${source}`, translated);
+          }
+        }
+      }
+    }
+
+    const legacyCache = localStorage.getItem(LEGACY_TRANSLATION_CACHE_KEY);
+    if (legacyCache) {
+      const parsed: unknown = JSON.parse(legacyCache);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const prefix = `${language}:`;
+        for (const [key, translated] of Object.entries(parsed)) {
+          const source = key.startsWith(prefix) ? key.slice(prefix.length) : "";
+          if (source && isTranslationText(source) && typeof translated === "string") {
+            translationCache.set(key, translated);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.error("Unable to load cached translations:", error);
+  }
+}
+
+function persistTranslationCache(language: PreferredLanguage) {
+  const prefix = `${language}:`;
+  const entries = Object.fromEntries(
+    Array.from(translationCache.entries())
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => [key.slice(prefix.length), value]),
+  );
+  localStorage.setItem(translationStorageKey(language), JSON.stringify(entries));
+}
+
+function isProtectedTextNode(node: Text) {
+  const parent = node.parentElement;
+  if (!parent || parent.isContentEditable) return true;
+  if (parent.closest('[data-no-translate], [translate="no"]')) return true;
+  if (parent.closest("script, style, noscript, code, pre, textarea, input, select, option, svg")) return true;
+
+  const text = node.nodeValue?.trim() ?? "";
+  return !text ||
+    protectedTextPattern.test(text) ||
+    protectedBrandTerms.has(text.toUpperCase());
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<PreferredLanguage>("English");
   const [translationRevision, setTranslationRevision] = useState(0);
+  const localPreferenceRef = useRef<PreferredLanguage | null>(null);
+  const originalTextByNode = useRef(new WeakMap<Text, string>());
+  const translatedTextByNode = useRef(new WeakMap<Text, string>());
+  const scanDomRef = useRef<() => void>(() => {});
 
   const applyLanguage = useCallback((nextLanguage: PreferredLanguage) => {
+    localPreferenceRef.current = nextLanguage;
+    loadTranslationCache(nextLanguage);
     setLanguageState(nextLanguage);
     applyCachedLanguage(nextLanguage);
   }, []);
 
   const syncLanguageFromProfile = useCallback(async (accessToken: string) => {
+    const hasLocalPreference = () => {
+      if (localPreferenceRef.current !== null) return true;
+      try {
+        return localStorage.getItem(LANGUAGE_STORAGE_KEY) !== null;
+      } catch (error) {
+        console.error("Unable to read the locally saved language preference:", error);
+        return true;
+      }
+    };
+    if (hasLocalPreference()) return;
+
     const response = await fetch("/api/profile/settings", {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
-    if (!response.ok) return;
+    if (!response.ok) {
+      console.error(`Unable to load the account language preference (HTTP ${response.status}).`);
+      return;
+    }
     const body = await response.json() as { profile?: { preferred_language?: string | null } | null };
+    if (hasLocalPreference()) return;
     const preferredLanguage = normalizePreferredLanguage(body.profile?.preferred_language);
     applyLanguage(preferredLanguage);
   }, [applyLanguage]);
@@ -114,22 +200,17 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     let active = true;
     try {
       const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (savedLanguage) {
+      if (savedLanguage !== null) {
         const preferredLanguage = normalizePreferredLanguage(savedLanguage);
-        applyLanguageToDocument(preferredLanguage);
-        window.setTimeout(() => {
-          if (active) setLanguageState(preferredLanguage);
-        }, 0);
-      }
-      const cached = localStorage.getItem(TRANSLATION_CACHE_KEY);
-      if (cached) {
-        const parsed: unknown = JSON.parse(cached);
-        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-          for (const [key, value] of Object.entries(parsed)) {
-            if (typeof value === "string" && isTranslationText(key.slice(key.indexOf(":") + 1))) {
-              translationCache.set(key, value);
-            }
-          }
+        if (!savedLanguage || (preferredLanguage === "English" && savedLanguage !== "English")) {
+          localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+        } else {
+          localPreferenceRef.current = preferredLanguage;
+          loadTranslationCache(preferredLanguage);
+          applyLanguageToDocument(preferredLanguage);
+          window.setTimeout(() => {
+            if (active) setLanguageState(preferredLanguage);
+          }, 0);
         }
       }
     } catch (error) {
@@ -154,14 +235,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active || !session || event === "TOKEN_REFRESHED") return;
-      const userPreference = session.user.user_metadata?.preferred_language;
-      if (isPreferredLanguage(userPreference)) {
-        applyLanguage(userPreference);
-      } else {
-        window.setTimeout(() => {
-          if (active) void syncFromSession(session.access_token);
-        }, 0);
-      }
+      window.setTimeout(() => {
+        if (active) void syncFromSession(session.access_token);
+      }, 0);
     });
     return () => {
       active = false;
@@ -178,8 +254,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         if (translated) translationCache.set(`${language}:${english}`, translated);
       });
       try {
-        const entries = Array.from(translationCache.entries()).slice(-500);
-        localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+        persistTranslationCache(language);
       } catch (error) {
         console.error("Unable to cache built-in translations:", error);
       }
@@ -188,7 +263,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
 
   useEffect(() => {
-    if (language === "English") return;
+    if (isEnglishLanguage(language)) return;
 
     const builtInTexts = new Set<string>(
       CORE_TEXT.filter((text, index) => CORE_TRANSLATIONS[language]?.[index]),
@@ -229,8 +304,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
           }
         }
         try {
-          const entries = Array.from(translationCache.entries()).slice(-2000);
-          localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+          persistTranslationCache(language);
         } catch (error) {
           console.error("Unable to cache translated interface labels:", error);
         }
@@ -274,13 +348,91 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [applyLanguage]);
 
   const t = useCallback((text: string) => {
-    if (language === "English" || !isTranslationText(text)) return text;
+    if (isEnglishLanguage(language) || !isTranslationText(text)) return text;
     const key = `${language}:${text}`;
     const cached = translationCache.get(key);
     if (cached) return cached;
     const index = CORE_TEXT.indexOf(text as CoreText);
     return index >= 0 ? CORE_TRANSLATIONS[language]?.[index] ?? text : text;
   }, [language]);
+
+  const scanDom = useCallback(() => {
+    if (typeof document === "undefined") return;
+    const root = document.querySelector("#app-root") ?? document.body;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let currentNode = walker.nextNode();
+
+    while (currentNode) {
+      const textNode = currentNode as Text;
+      const currentText = textNode.nodeValue ?? "";
+      const previousSource = originalTextByNode.current.get(textNode);
+      const previousTranslation = translatedTextByNode.current.get(textNode);
+      const source = previousSource !== undefined &&
+        (currentText === previousTranslation || currentText === previousSource)
+        ? previousSource
+        : currentText;
+
+      if (isProtectedTextNode(textNode)) {
+        if (previousSource !== undefined && currentText === previousTranslation) {
+          textNode.nodeValue = previousSource;
+        }
+        originalTextByNode.current.delete(textNode);
+        translatedTextByNode.current.delete(textNode);
+        currentNode = walker.nextNode();
+        continue;
+      }
+
+      const leadingWhitespace = source.match(/^\s*/)?.[0] ?? "";
+      const trailingWhitespace = source.match(/\s*$/)?.[0] ?? "";
+      const label = source.trim();
+      if (!isTranslationText(label)) {
+        originalTextByNode.current.delete(textNode);
+        translatedTextByNode.current.delete(textNode);
+        currentNode = walker.nextNode();
+        continue;
+      }
+
+      originalTextByNode.current.set(textNode, source);
+      if (isEnglishLanguage(language)) {
+        if (currentText === previousTranslation) textNode.nodeValue = source;
+        translatedTextByNode.current.delete(textNode);
+      } else {
+        const translated = translationCache.get(`${language}:${label}`);
+        if (translated) {
+          const translatedNodeText = `${leadingWhitespace}${translated}${trailingWhitespace}`;
+          translatedTextByNode.current.set(textNode, translatedNodeText);
+          if (currentText !== translatedNodeText) textNode.nodeValue = translatedNodeText;
+        }
+      }
+      currentNode = walker.nextNode();
+    }
+  }, [language]);
+
+  useEffect(() => {
+    scanDomRef.current = scanDom;
+    scanDom();
+  }, [scanDom]);
+
+  useEffect(() => {
+    if (translationRevision > 0) scanDomRef.current();
+  }, [translationRevision]);
+
+  useEffect(() => {
+    const root = document.querySelector("#app-root") ?? document.body;
+    let scheduledFrame: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (scheduledFrame !== null) return;
+      scheduledFrame = window.requestAnimationFrame(() => {
+        scheduledFrame = null;
+        scanDomRef.current();
+      });
+    });
+    observer.observe(root, { characterData: true, childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (scheduledFrame !== null) window.cancelAnimationFrame(scheduledFrame);
+    };
+  }, []);
 
   const value = useMemo(
     () => ({ language, setLanguage, t, translationRevision }),

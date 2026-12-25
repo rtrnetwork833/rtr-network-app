@@ -869,8 +869,8 @@ export default function AccountSettings({
             </span>
           </button>
           <span className="eyebrow">{t("ACCOUNT SECURITY")}</span>
-          <h1>{displayName}</h1>
-          <p>{displayEmail}</p>
+          <h1 data-no-translate>{displayName}</h1>
+          <p data-no-translate>{displayEmail}</p>
           {accountNumber && (
             <button className="settings-account-number" type="button" onClick={() => void copyAccountNumber()}>
               <span>{t("RTR Account Number")} · {accountNumber}</span>

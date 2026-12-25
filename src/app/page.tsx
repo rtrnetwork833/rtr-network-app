@@ -951,9 +951,9 @@ export default function Home() {
       {view === "dashboard" && (
         <section className="identity-row">
           <div className="greeting" aria-live="polite">
-            {profileLoading ? <span className="greeting-skeleton" aria-label={t("Loading profile name")} /> : profileName ? <h1>{t("Hello")}, {profileName}</h1> : <h1>{t("Hello")}</h1>}
+            {profileLoading ? <span className="greeting-skeleton" aria-label={t("Loading profile name")} /> : profileName ? <h1>{t("Hello")}, <span data-no-translate>{profileName}</span></h1> : <h1>{t("Hello")}</h1>}
           </div>
-          <div className="status-pill">{profileName && <strong>{profileName}</strong>}<span /> {t("Node online")}</div>
+          <div className="status-pill">{profileName && <strong data-no-translate>{profileName}</strong>}<span /> {t("Node online")}</div>
         </section>
       )}
 
@@ -1314,7 +1314,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
               <ul className="referral-list">
                 {panelReferees.map((referee) => (
                   <li key={referee.id}>
-                    <span>{referee.label}</span>
+                    <span data-no-translate>{referee.label}</span>
                     <em className={referee.isPremium ? "referral-premium" : ""}>{referee.isPremium ? t("Premium") : t("Member")}</em>
                   </li>
                 ))}
@@ -2321,7 +2321,7 @@ function AuthOverlay() {
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
         <span className="eyebrow">{t("ACCOUNT RECOVERY")}</span>
         <h1>{t("Enter your recovery code")}</h1>
-        <p>{t("Enter the code sent to")} {email}, {t("then choose a new 6-digit PIN.")}</p>
+        <p>{t("Enter the code sent to")} <span data-no-translate>{email}</span>, {t("then choose a new 6-digit PIN.")}</p>
         <form autoComplete="off" onSubmit={submitRecoveryVerification}>
           <label>{t("6-digit recovery code")}<input type="text" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="one-time-code" value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
           <label>{t("New 6-digit PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={recoveryPassword} onChange={(event) => setRecoveryPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
@@ -2339,7 +2339,7 @@ function AuthOverlay() {
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
         <span className="eyebrow">{t("REGISTRATION ACTIVATION")}</span>
         <h1>{t("Verify Your Account")}</h1>
-        <p>{t("Enter the 6-digit verification code sent to")} {email}.</p>
+        <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{email}</span>.</p>
         <form onSubmit={verifySignupCode}>
           <label className="otp-label">{t("Security token")}
             <input className="otp-input" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]*" value={enteredToken} onChange={(event) => setEnteredToken(event.target.value.replace(/\D/g, "").slice(0, 6))} required autoComplete="one-time-code" />
@@ -2383,7 +2383,7 @@ function AuthOverlay() {
       <div className="auth-panel login-panel">
         <div className="auth-identity login-auth-identity">
           <img className="auth-logo" src="/logo.png" alt="RTR Network shield" />
-          <strong>{profilePreview?.full_name?.trim() || "RTR Network member"}</strong>
+          <strong data-no-translate>{profilePreview?.full_name?.trim() || "RTR Network member"}</strong>
           <span className="auth-identity-subtitle">{t("Secure node access")}</span>
           <span className="eyebrow">{t("SECURE NODE PLATFORM")}</span>
           <h1>{t("Welcome back")}</h1>

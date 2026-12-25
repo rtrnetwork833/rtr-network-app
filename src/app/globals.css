@@ -1006,6 +1006,8 @@ button { font: inherit; }
 .language-picker-list > button small { color: #94A3B8; font-size: 10px; }
 .language-picker-list > button > svg { flex: 0 0 auto; color: #60A5FA; }
 .language-picker-list > p { padding: 16px 4px; }
+.language-picker-list > .language-picker-section { padding: 5px 2px 0; color: #60A5FA; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.language-picker-code { margin-left: 4px; padding: 2px 5px; color: #94A3B8; background: #13264A; border: 1px solid #1E3A6E; border-radius: 5px; font-size: 8px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .payment-pin-backdrop { background: #071224; }
 .payment-pin-dialog { padding-top: 62px; }
 .payment-pin-back {
