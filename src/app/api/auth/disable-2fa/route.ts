@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   }
 
   if (body.method === "authenticator") {
-    if (typeof body.code !== "string" || !/^\d{6,8}$/.test(body.code)) {
+    if (typeof body.code !== "string" || !/^\d{6}$/.test(body.code)) {
       return NextResponse.json({ error: INVALID_TOTP_CODE_MESSAGE }, { status: 400 });
     }
 

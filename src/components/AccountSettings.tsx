@@ -331,7 +331,7 @@ export default function AccountSettings({
   }
 
   async function verifyTotp() {
-    if (!totpFactorId || !/^\d{6,8}$/.test(totpCode)) return;
+    if (!totpFactorId || !/^\d{6}$/.test(totpCode)) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -357,7 +357,7 @@ export default function AccountSettings({
   async function disableTotp() {
     if (!activeTotpFactor) return;
     const validCredential = disableTotpMethod === "authenticator"
-      ? /^\d{6,8}$/.test(disableTotpCredential)
+      ? /^\d{6}$/.test(disableTotpCredential)
       : /^\d{6}$/.test(disableTotpCredential);
     if (!validCredential) return;
 
@@ -705,13 +705,13 @@ export default function AccountSettings({
                           : t("6-Digit Payment PIN")}
                         <input
                           type={disableTotpMethod === "payment_pin" ? "password" : "text"}
+                          className={disableTotpMethod === "authenticator" ? "settings-totp-code-input" : undefined}
                           inputMode="numeric"
                           autoComplete={disableTotpMethod === "payment_pin" ? "current-password" : "one-time-code"}
-                          maxLength={disableTotpMethod === "payment_pin" ? 6 : 8}
+                          maxLength={6}
                           value={disableTotpCredential}
                           onChange={(event) => setDisableTotpCredential(
-                            event.target.value.replace(/\s/g, "").replace(/\D/g, "")
-                              .slice(0, disableTotpMethod === "payment_pin" ? 6 : 8),
+                            event.target.value.replace(/\D/g, "").slice(0, 6),
                           )}
                           required
                         />
@@ -733,7 +733,7 @@ export default function AccountSettings({
                           className="settings-danger-button"
                           type="submit"
                           disabled={busy || (disableTotpMethod === "authenticator"
-                            ? !/^\d{6,8}$/.test(disableTotpCredential)
+                            ? !/^\d{6}$/.test(disableTotpCredential)
                             : !/^\d{6}$/.test(disableTotpCredential))}
                         >
                           {busy ? t("Verifying...") : t("Confirm & Disable 2FA")}
@@ -813,16 +813,15 @@ export default function AccountSettings({
                           {t("Authenticator Verification Code")}
                           <input
                             type="text"
+                            className="settings-totp-code-input"
                             inputMode="numeric"
                             autoComplete="one-time-code"
-                            maxLength={8}
+                            maxLength={6}
                             value={totpCode}
-                            onChange={(event) => setTotpCode(
-                              event.target.value.replace(/\s/g, "").replace(/\D/g, "").slice(0, 8),
-                            )}
+                            onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
                           />
                         </label>
-                        <button className="settings-primary-button" type="submit" disabled={busy || !/^\d{6,8}$/.test(totpCode)}>
+                        <button className="settings-primary-button" type="submit" disabled={busy || !/^\d{6}$/.test(totpCode)}>
                           {busy ? t("Verifying...") : t("Verify & Enable 2FA")}
                         </button>
                       </form>

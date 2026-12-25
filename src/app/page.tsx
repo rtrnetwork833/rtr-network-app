@@ -933,19 +933,32 @@ export default function Home() {
     />
   );
 
+  const avatarInitials = profileName
+    ?.trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => Array.from(part)[0]?.toLocaleUpperCase())
+    .join("") || user.email?.trim().charAt(0).toLocaleUpperCase() || "R";
+
   return (
     <main className="app-shell" data-build={BUILD_TIMESTAMP}>
-      <header className="topbar">
+      <header className="topbar dashboard-topbar">
+        <button
+          className="avatar-button dashboard-profile-button"
+          type="button"
+          aria-label={t("Open account settings")}
+          onClick={() => router.push("/settings")}
+        >
+          {avatar
+            ? <img src={avatar} alt="" />
+            : <span data-no-translate>{avatarInitials}</span>}
+        </button>
         <div className="brand-lockup">
           <img className="shield-mark" src="/logo.png" alt="RTR NETWORK LOGO" />
           <div><strong>RTR NETWORK</strong><span>SECURE NODE PLATFORM</span></div>
         </div>
-        <div className="header-actions">
-          <button className="icon-button" aria-label={t("Notifications")}><Bell size={18} /></button>
-          <button className="avatar-button" aria-label={t("Open account settings")} onClick={() => router.push("/settings")}>
-            {avatar ? <img src={avatar} alt="Profile" /> : <UserRound size={20} />}
-          </button>
-        </div>
+        <button className="icon-button dashboard-notifications" aria-label={t("Notifications")}><Bell size={18} /></button>
       </header>
 
       {view === "dashboard" && (
