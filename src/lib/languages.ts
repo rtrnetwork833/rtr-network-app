@@ -107,7 +107,7 @@ export const LANGUAGE_OPTIONS = [
   { value: "Welsh", code: "cy", englishName: "Welsh" },
   { value: "Xhosa", code: "xh", englishName: "Xhosa" },
   { value: "Yiddish", code: "yi", englishName: "Yiddish" },
-  { value: "Yoruba", code: "yo", englishName: "Yoruba", nativeName: "Yorùbá" },
+  { value: "Yoruba", code: "yo", englishName: "Yorùbá", nativeName: "Yorùbá" },
   { value: "Zulu", code: "zu", englishName: "Zulu", nativeName: "isiZulu" },
   { value: "Abkhaz", code: "ab", englishName: "Abkhaz", nativeName: "Аҧсуа" },
   { value: "Acehnese", code: "ace", englishName: "Acehnese", nativeName: "Bahsa Acèh" },
@@ -280,14 +280,23 @@ export function normalizePreferredLanguage(value: string | null | undefined): Pr
 }
 
 export function getNativeLanguageName(language: LanguageOption) {
+  const needsEnglishFallback = (name: string) => {
+    const trimmedName = name.trim();
+    return trimmedName.toLowerCase() === language.code.toLowerCase() ||
+      /^[a-z]+$/.test(trimmedName);
+  };
+
+  let displayName: string | undefined;
   try {
     const locale = language.locale ?? language.code;
-    return new Intl.DisplayNames([locale], { type: "language" }).of(locale) ??
-      language.nativeName ??
-      language.englishName;
+    displayName = new Intl.DisplayNames([locale], { type: "language" }).of(locale);
   } catch {
-    return language.nativeName ?? language.englishName;
+    displayName = undefined;
   }
+
+  if (displayName && needsEnglishFallback(displayName)) return language.englishName;
+  if (language.nativeName && !needsEnglishFallback(language.nativeName)) return language.nativeName;
+  return displayName && !needsEnglishFallback(displayName) ? displayName : language.englishName;
 }
 
 export function getLanguageCountryName(language: LanguageOption) {

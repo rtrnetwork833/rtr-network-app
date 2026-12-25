@@ -25,11 +25,8 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
-import {
-  getNativeLanguageName,
-  LANGUAGE_OPTIONS,
-  type PreferredLanguage,
-} from "@/lib/languages";
+import LanguagePickerModal from "@/components/LanguagePickerModal";
+import type { PreferredLanguage } from "@/lib/languages";
 import { useTranslation } from "@/context/LanguageContext";
 
 const supabase = createClient();
@@ -52,10 +49,6 @@ function totpQrImageSource(qrCode: string) {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrCode.trim())}`;
   }
   return qrCode;
-}
-
-function normalizeLanguageSearch(value: string) {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
 }
 
 type SettingsProfile = {
@@ -126,7 +119,7 @@ export default function AccountSettings({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [cameraUploadBusy, setCameraUploadBusy] = useState(false);
-  const [languageQuery, setLanguageQuery] = useState("");
+  const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [copiedTotpSecret, setCopiedTotpSecret] = useState(false);
   const [totpFactors, setTotpFactors] = useState<MfaFactor[]>([]);
   const [passkeyIds, setPasskeyIds] = useState<string[]>([]);
@@ -200,7 +193,7 @@ export default function AccountSettings({
 
   function openAction(action: SettingsAction) {
     setSelectedAction(action);
-    if (action === "language") setLanguageQuery("");
+    if (action === "language") setLanguagePickerOpen(true);
     if (action === "payment_pin") {
       setPaymentPinMode(profile?.hasPaymentPin ? "change" : "setup");
     }
@@ -547,6 +540,7 @@ export default function AccountSettings({
     try {
       await updatePreferredLanguage(nextLanguage);
       setProfile((current) => current ? { ...current, preferred_language: nextLanguage } : current);
+      setLanguagePickerOpen(false);
       setSelectedAction(null);
     } catch (languageError) {
       setMessage(languageError instanceof Error ? languageError.message : "Unable to save your language.");
@@ -602,16 +596,6 @@ export default function AccountSettings({
     about: "About RTR Network",
     contact: "Support & Contact",
   };
-
-  const filteredLanguages = [...LANGUAGE_OPTIONS]
-    .sort((left, right) => left.englishName.localeCompare(right.englishName))
-    .filter((item) => {
-    const nativeName = getNativeLanguageName(item);
-    const query = normalizeLanguageSearch(languageQuery.trim());
-    return !query ||
-      normalizeLanguageSearch(nativeName).includes(query) ||
-      normalizeLanguageSearch(item.englishName).includes(query);
-  });
 
   function renderDetail() {
     switch (selectedAction) {
@@ -728,22 +712,6 @@ export default function AccountSettings({
         return (
           <div className="settings-detail-content">
             <p className="settings-muted">{t("Choose a preferred language for your account.")}</p>
-            <input
-              className="settings-language-search"
-              type="search"
-              value={languageQuery}
-              onChange={(event) => setLanguageQuery(event.target.value)}
-              placeholder={t("Search languages")}
-              aria-label={t("Search languages")}
-            />
-            <div className="settings-language-options">
-              {filteredLanguages.length ? filteredLanguages.map((item) => (
-                <button className={language === item.value ? "selected" : ""} type="button" key={item.value} disabled={busy} onClick={() => void saveLanguage(item.value)}>
-                  <span><strong>{getNativeLanguageName(item)}</strong><small>{item.englishName}</small></span>
-                  {language === item.value && <Check size={16} />}
-                </button>
-              )) : <p className="settings-muted">{t("No matching languages.")}</p>}
-            </div>
           </div>
         );
       case "whitepaper":
@@ -826,7 +794,7 @@ export default function AccountSettings({
 
   return (
     <main className="app-shell settings-shell">
-      {selectedAction !== "payment_pin" && (
+      {selectedAction !== "payment_pin" && !(selectedAction === "language" && languagePickerOpen) && (
         <header className="topbar">
           <button
             className="settings-back"
@@ -948,6 +916,19 @@ export default function AccountSettings({
           error={message}
           onClose={() => { setSelectedAction(null); setMessage(null); }}
           onSubmit={(pin, confirmation, currentPin) => void savePaymentPin(pin, confirmation, currentPin)}
+        />
+      )}
+      {languagePickerOpen && (
+        <LanguagePickerModal
+          selectedLanguage={language}
+          busy={busy}
+          error={message}
+          onClose={() => {
+            setLanguagePickerOpen(false);
+            setSelectedAction(null);
+            setMessage(null);
+          }}
+          onSelect={(nextLanguage) => void saveLanguage(nextLanguage)}
         />
       )}
     </main>

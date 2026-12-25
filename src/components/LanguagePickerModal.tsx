@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Search, X } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Search } from "lucide-react";
 import { useTranslation } from "@/context/LanguageContext";
 import {
   getLanguageCountryName,
@@ -12,6 +12,8 @@ import {
 
 type LanguagePickerModalProps = {
   selectedLanguage: PreferredLanguage;
+  busy?: boolean;
+  error?: string | null;
   onClose: () => void;
   onSelect: (language: PreferredLanguage) => void;
 };
@@ -42,6 +44,8 @@ function normalizeSearch(value: string) {
 
 export default function LanguagePickerModal({
   selectedLanguage,
+  busy = false,
+  error,
   onClose,
   onSelect,
 }: LanguagePickerModalProps) {
@@ -80,13 +84,18 @@ export default function LanguagePickerModal({
       className={language.value === selectedLanguage ? "selected" : ""}
       type="button"
       key={language.value}
+      disabled={busy}
       onClick={() => onSelect(language.value)}
+      aria-pressed={language.value === selectedLanguage}
     >
-      <span>
+      <span className="language-picker-copy">
         <strong>{getNativeLanguageName(language)}</strong>
-        <small>{language.englishName} <span className="language-picker-code">{language.code}</span></small>
+        <small>{language.englishName}</small>
       </span>
-      {language.value === selectedLanguage && <Check size={17} />}
+      <span className="language-picker-trailing">
+        <span className="language-picker-code">{language.code.toUpperCase()}</span>
+        {language.value === selectedLanguage && <CheckCircle2 size={18} aria-hidden="true" />}
+      </span>
     </button>
   );
 
@@ -99,13 +108,13 @@ export default function LanguagePickerModal({
         aria-labelledby="language-picker-title"
       >
         <header>
+          <button type="button" onClick={onClose} aria-label={t("Back")}>
+            <ArrowLeft size={19} />
+          </button>
           <div>
             <span className="eyebrow">{t("LANGUAGE PREFERENCE")}</span>
             <h2 id="language-picker-title">{t("Choose a language")}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label={t("Close language picker")}>
-            <X size={18} />
-          </button>
         </header>
         <label className="language-picker-search">
           <Search size={17} aria-hidden="true" />
@@ -117,6 +126,7 @@ export default function LanguagePickerModal({
             autoFocus
           />
         </label>
+        {error && <p className="language-picker-error" role="alert">{error}</p>}
         <div className="language-picker-list">
           {popularLanguages.length > 0 && (
             <>
