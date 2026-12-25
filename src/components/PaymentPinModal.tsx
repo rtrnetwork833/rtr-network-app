@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
+import { useTranslation } from "@/context/LanguageContext";
 
 export type PaymentPinMode = "verify" | "setup" | "change";
 
@@ -20,6 +21,7 @@ export default function PaymentPinModal({
   onClose,
   onSubmit,
 }: PaymentPinModalProps) {
+  const { t } = useTranslation();
   const [pin, setPin] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [currentPin, setCurrentPin] = useState("");
@@ -53,14 +55,14 @@ export default function PaymentPinModal({
         <div className="payment-pin-icon">
           {isVerify ? <ShieldCheck size={23} /> : <LockKeyhole size={23} />}
         </div>
-        <span className="eyebrow">ACCOUNT SECURITY</span>
+        <span className="eyebrow">{t("ACCOUNT SECURITY")}</span>
         <h2 id="payment-pin-title">
-          {isVerify ? "Confirm Payment PIN" : isChange ? "Change Payment PIN" : "Create 6-Digit Payment PIN"}
+          {t(isVerify ? "Confirm Payment PIN" : isChange ? "Change Payment PIN" : "Create 6-Digit Payment PIN")}
         </h2>
         <p>
-          {isVerify
+          {t(isVerify
             ? "Verify your Payment PIN to continue with this transaction."
-            : "This separate PIN protects transfers, withdrawals, and other financial actions."}
+            : "This separate PIN protects transfers, withdrawals, and other financial actions.")}
         </p>
         <form
           onSubmit={(event) => {
@@ -70,7 +72,7 @@ export default function PaymentPinModal({
         >
           {isChange && (
             <label>
-              Current Payment PIN
+              {t("Current Payment PIN")}
               <input
                 type="password"
                 inputMode="numeric"
@@ -83,7 +85,7 @@ export default function PaymentPinModal({
             </label>
           )}
           <label>
-            {isVerify ? "6-Digit Payment PIN" : "New 6-Digit Payment PIN"}
+            {t(isVerify ? "6-Digit Payment PIN" : "New 6-Digit Payment PIN")}
             <input
               ref={pinRef}
               type="password"
@@ -97,7 +99,7 @@ export default function PaymentPinModal({
           </label>
           {!isVerify && (
             <label>
-              Confirm Payment PIN
+              {t("Confirm Payment PIN")}
               <input
                 type="password"
                 inputMode="numeric"
@@ -120,7 +122,7 @@ export default function PaymentPinModal({
               (isChange && currentPin.length !== 6)
             }
           >
-            {busy ? "Please wait..." : isVerify ? "VERIFY & CONTINUE" : isChange ? "UPDATE PAYMENT PIN" : "CREATE & CONTINUE"}
+            {t(busy ? "Please wait..." : isVerify ? "VERIFY & CONTINUE" : isChange ? "UPDATE PAYMENT PIN" : "CREATE & CONTINUE")}
           </button>
         </form>
       </section>

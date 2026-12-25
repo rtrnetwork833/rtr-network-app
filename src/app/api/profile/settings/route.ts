@@ -3,9 +3,17 @@ import { createServiceRoleClient } from "@/lib/auth/payment-pin";
 import { createClient } from "@/lib/supabase/server";
 import { isPreferredLanguage } from "@/lib/languages";
 
-export async function GET() {
+async function getAuthenticatedUser(request: Request) {
   const sessionClient = await createClient();
-  const { data: { user }, error: authError } = await sessionClient.auth.getUser();
+  const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const { data: { user }, error } = token
+    ? await sessionClient.auth.getUser(token)
+    : await sessionClient.auth.getUser();
+  return { user, error };
+}
+
+export async function GET(request: Request) {
+  const { user, error: authError } = await getAuthenticatedUser(request);
   if (authError || !user) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
@@ -46,8 +54,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const sessionClient = await createClient();
-  const { data: { user }, error: authError } = await sessionClient.auth.getUser();
+  const { user, error: authError } = await getAuthenticatedUser(request);
   if (authError || !user) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }

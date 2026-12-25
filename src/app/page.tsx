@@ -57,6 +57,9 @@ import PhoneNumberField from "@/components/PhoneNumberField";
 import SendRtrModal from "@/components/SendRtrModal";
 import AccountSettingsScreen from "@/components/AccountSettings";
 import { usePaymentPin } from "@/components/PaymentPinProvider";
+import LanguagePickerModal from "@/components/LanguagePickerModal";
+import { getNativeLanguageName, LANGUAGE_OPTIONS } from "@/lib/languages";
+import { useTranslation } from "@/context/LanguageContext";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
 type Activation = { id: string; user_id: string; tier: string; activated_at: string; expires_at: string; status?: string };
@@ -986,6 +989,7 @@ export default function Home() {
 }
 
 function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, onToggleBalance, activations, userId, onReferralCommissions, onBalanceUpdated, onViewUpgradePlans }: { balance: number | null; balanceLoadedAt: number | null; balanceLoading: boolean; isBalanceHidden: boolean; onToggleBalance: () => void; activations: Activation[]; userId: string; onReferralCommissions: (total: number) => void; onBalanceUpdated: (balance: number) => void; onViewUpgradePlans: () => void }) {
+  const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
   const [showSendModal, setShowSendModal] = useState(false);
 
@@ -1032,19 +1036,19 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
   return <div className="dashboard-view">
     <div className="balance-card">
       <div className="balance-card-content">
-        <div className="balance-label"><span className="eyebrow">TOTAL ACCRUED</span><button className="balance-toggle" type="button" onClick={onToggleBalance} aria-label={isBalanceHidden ? "Show balance" : "Hide balance"}>{isBalanceHidden ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
+        <div className="balance-label"><span className="eyebrow">{t("TOTAL ACCRUED")}</span><button className="balance-toggle" type="button" onClick={onToggleBalance} aria-label={isBalanceHidden ? t("Show balance") : t("Hide balance")}>{isBalanceHidden ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
         <strong>{displayBalance} <small>RTR</small></strong>
         <span className="balance-fiat">{displayFiatBalance}</span>
       </div>
       <div className="balance-card-actions">
         <div className="balance-icon"><Zap size={21} /></div>
-        <button className="balance-send-button" type="button" onClick={() => setShowSendModal(true)}><ArrowUpRight size={15} /> Send</button>
+        <button className="balance-send-button" type="button" onClick={() => setShowSendModal(true)}><ArrowUpRight size={15} /> {t("Send")}</button>
       </div>
     </div>
-    <div className="section-heading"><div><span className="eyebrow">ACTIVE NODE</span><h2>{currentActivation?.tier ?? "Collection protocol"}</h2></div>{currentActivation && <span className="live-dot">LIVE</span>}</div>
+    <div className="section-heading"><div><span className="eyebrow">{t("ACTIVE NODE")}</span><h2>{currentActivation?.tier ?? t("Collection protocol")}</h2></div>{currentActivation && <span className="live-dot">{t("LIVE")}</span>}</div>
     <div className="ring-wrap"><div className="progress-ring" style={{ "--progress": `${progress * 3.6}deg` } as React.CSSProperties}><div className="ring-inner"><Sparkles size={17} /><strong>{formatTime(remaining)}</strong><span>{currentActivation ? "Accumulating" : "Ready to collect"}</span></div></div></div>
     <section className="active-nodes-panel" aria-label="Active mining nodes">
-      <h3>ACTIVE MINING NODES</h3>
+      <h3>{t("Active Nodes")}</h3>
       {activeActivations.length > 0 ? (
         <div className="active-node-list">
           {activeActivations.map((activation) => {
@@ -1059,7 +1063,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
             );
           })}
         </div>
-      ) : <p className="active-nodes-empty">No active mining nodes.</p>}
+      ) : <p className="active-nodes-empty">{t("No active mining nodes.")}</p>}
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
     <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
@@ -1838,6 +1842,7 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
 
 function AuthOverlay() {
   const router = useRouter();
+  const { language, setLanguage, t } = useTranslation();
   const { address, isConnected } = useAppKitAccount();
   const { open } = useAppKit();
   const [profilePreview, setProfilePreview] = useState<Profile | null>(null);
@@ -1860,6 +1865,7 @@ function AuthOverlay() {
   const [referralCode, setReferralCode] = useState("");
   const [referralLocked, setReferralLocked] = useState(false);
   const [showDobInfo, setShowDobInfo] = useState(false);
+  const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [emailVisible, setEmailVisible] = useState(true);
   const [authPreferencesReady, setAuthPreferencesReady] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1870,6 +1876,7 @@ function AuthOverlay() {
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+  const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
 
   // Live MM:SS lockout countdown — ticks once per second and auto-unlocks
@@ -2196,7 +2203,16 @@ function AuthOverlay() {
       const result = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password: pinState,
-       options: { data: { display_name: fullName.trim(), date_of_birth: dateOfBirth, phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`, rtr_account_number: normalizedPhone.replace(/^0+/, "") }, captchaToken: activeCaptchaToken },
+        options: {
+          data: {
+            display_name: fullName.trim(),
+            date_of_birth: dateOfBirth,
+            phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`,
+            rtr_account_number: normalizedPhone.replace(/^0+/, ""),
+            preferred_language: language,
+          },
+          captchaToken: activeCaptchaToken,
+        },
       });
       resetCaptcha();
       if (result.error) {
@@ -2238,6 +2254,7 @@ function AuthOverlay() {
         phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`,
         rtr_account_number: normalizedPhone.replace(/^0+/, ""),
         date_of_birth: dateOfBirth,
+        preferred_language: language,
         referral_code: generateReferralCode(),
         ...(referredById ? { referred_by: referredById } : {}),
       }, { onConflict: "id" });
@@ -2394,7 +2411,7 @@ function AuthOverlay() {
               <button type="button" className="login-method-link" onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); }}>Login with Email</button>
             </>
           )}
-          <label>6-digit PIN
+          <label>{t("6-digit PIN")}
             <div className="pin-input-wrap">
               <input ref={pinInput} id="user-pin-code" name="user-pin-code" className="pin-input" type="password" autoComplete="new-password" inputMode="numeric" maxLength={6} value={pinState} disabled={lockoutSecondsLeft > 0} onKeyDown={(event) => { if (/^\d$/.test(event.key)) setIsUserTyping(true); }} onChange={(event) => { const pin = event.target.value.replace(/\D/g, "").slice(0, 6); setPinState(pin); if (pin.length === 6 && isUserTyping) { void submitLogin(pin); setIsUserTyping(false); } }} pattern="[0-9]{6}" required />
             </div>
@@ -2416,7 +2433,7 @@ function AuthOverlay() {
             </div>
           )}
           {message && <div className="auth-message" role="alert">{message}</div>}
-          {busy && <div className="login-status" aria-live="polite">Verifying secure PIN...</div>}
+          {busy && <div className="login-status" aria-live="polite">{t("Verifying secure PIN...")}</div>}
           <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
@@ -2424,7 +2441,7 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0 || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7)}>{busy ? "Verifying secure PIN..." : "Log in"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0 || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7)}>{busy ? t("Verifying secure PIN...") : t("Log in")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>
@@ -2441,20 +2458,30 @@ function AuthOverlay() {
       <div className="auth-panel">
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
         <span className="eyebrow">SECURE NODE PLATFORM</span>
-        <h1>{isRecovery ? "Recover your account" : "Create your account"}</h1>
-        <p>{isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard."}</p>
+        <h1>{t(isRecovery ? "Recover your account" : "Create your account")}</h1>
+        <p>{t(isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard.")}</p>
         <form autoComplete="off" onSubmit={submit}>
-          {isSignup && <label>Full name<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
-          <label>Email address<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => saveStoredEmail(email)} required autoComplete="email" /></label>
+          {isSignup && <label>{t("Full name")}<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
+          <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => saveStoredEmail(email)} required autoComplete="email" /></label>
           {isSignup && <PhoneNumberField
             id="signup-phone"
             countryCode={signupCountryCode}
             onCountryCodeChange={setSignupCountryCode}
             phone={signupPhone}
             onPhoneChange={setSignupPhone}
-            helperNote="Your phone number is also your unique RTR Account Number for instant transfers."
+            helperNote={t("Your phone number is also your unique RTR Account Number for instant transfers.")}
           />}
-          <label className="date-field">Date of birth
+          {isSignup && (
+            <button className="preferred-language-card" type="button" onClick={() => setLanguagePickerOpen(true)}>
+              <span className="preferred-language-icon"><Globe2 size={19} /></span>
+              <span className="preferred-language-copy">
+                <strong>{t("Preferred Language")}</strong>
+                <small>{getNativeLanguageName(selectedLanguage)} · {selectedLanguage.englishName}</small>
+              </span>
+              <ChevronRight size={17} />
+            </button>
+          )}
+          <label className="date-field">{t("Date of birth")}
             <div className="date-input-wrap">
               <input type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} required />
               <button type="button" className="info-button" aria-label="Why we need your date of birth" aria-expanded={showDobInfo} onClick={() => setShowDobInfo(!showDobInfo)}><Info size={15} /></button>
@@ -2462,8 +2489,8 @@ function AuthOverlay() {
             </div>
           </label>
           {isSignup && <>
-            <label>Create 6-digit PIN<div className="pin-input-wrap"><input type="password" value={pinState} onChange={(event) => setPinState(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
-            <label>Confirm 6-digit PIN<div className="pin-input-wrap"><input type="password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
+            <label>{t("Create 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={pinState} onChange={(event) => setPinState(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
+            <label>{t("Confirm 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
             <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
@@ -2485,9 +2512,19 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? "Sending recovery code..." : "Securing account...") : isSignup && !captchaToken && turnstileSiteKey ? "Verifying security..." : isRecovery ? "Send recovery code" : "Create account"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isSignup && !captchaToken && turnstileSiteKey ? t("Verifying security...") : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
-        <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>Back to log in</button>
+        <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
+        {isSignup && languagePickerOpen && (
+          <LanguagePickerModal
+            selectedLanguage={language}
+            onClose={() => setLanguagePickerOpen(false)}
+            onSelect={(nextLanguage) => {
+              void setLanguage(nextLanguage, false);
+              setLanguagePickerOpen(false);
+            }}
+          />
+        )}
       </div>
     </main>
   );
@@ -3135,4 +3172,7 @@ function MarketView({ market }: { market: MarketAsset[] }) {
 
 function PlaceholderView({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) { return <div className="placeholder-view"><div className="placeholder-icon">{icon}</div><span className="eyebrow">COMING ONLINE</span><h2>{title}</h2><p>{text}</p><button className="primary-button">View protocol status <ArrowUpRight size={16} /></button></div>; }
 
-function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) { return <button className={active ? "nav-item active" : "nav-item"} onClick={onClick}>{icon}<span>{label}</span></button>; }
+function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
+  const { t } = useTranslation();
+  return <button className={active ? "nav-item active" : "nav-item"} onClick={onClick}>{icon}<span>{t(label)}</span></button>;
+}

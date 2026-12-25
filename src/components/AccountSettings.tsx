@@ -26,10 +26,11 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
 import {
+  getNativeLanguageName,
   LANGUAGE_OPTIONS,
-  normalizePreferredLanguage,
   type PreferredLanguage,
 } from "@/lib/languages";
+import { useTranslation } from "@/context/LanguageContext";
 
 const supabase = createClient();
 const SUPPORT_EMAIL = "support@rtrnetwork.com";
@@ -116,6 +117,7 @@ export default function AccountSettings({
   onSignOut,
   onAvatarChanged,
 }: AccountSettingsProps) {
+  const { language, setLanguage: updatePreferredLanguage, t } = useTranslation();
   const [profile, setProfile] = useState<SettingsProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selectedAction, setSelectedAction] = useState<SettingsAction | null>(null);
@@ -124,7 +126,6 @@ export default function AccountSettings({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [cameraUploadBusy, setCameraUploadBusy] = useState(false);
-  const [language, setLanguage] = useState<PreferredLanguage>("English");
   const [languageQuery, setLanguageQuery] = useState("");
   const [copiedTotpSecret, setCopiedTotpSecret] = useState(false);
   const [totpFactors, setTotpFactors] = useState<MfaFactor[]>([]);
@@ -153,7 +154,6 @@ export default function AccountSettings({
         if (!body.profile) throw new Error("Your profile settings are unavailable.");
         if (!active) return;
         setProfile(body.profile);
-        setLanguage(normalizePreferredLanguage(body.profile.preferred_language));
       })
       .catch((error: unknown) => {
         if (active) setProfileError(error instanceof Error ? error.message : "Unable to load account settings.");
@@ -545,13 +545,7 @@ export default function AccountSettings({
     setBusy(true);
     setMessage(null);
     try {
-      const response = await fetch("/api/profile/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preferred_language: nextLanguage }),
-      });
-      if (!response.ok) throw new Error(await readResponseError(response, "Unable to save your language."));
-      setLanguage(nextLanguage);
+      await updatePreferredLanguage(nextLanguage);
       setProfile((current) => current ? { ...current, preferred_language: nextLanguage } : current);
       setSelectedAction(null);
     } catch (languageError) {
@@ -586,7 +580,7 @@ export default function AccountSettings({
     ["two_factor", "Two-Factor Authentication (2FA)", ShieldCheck],
     ["biometric", "Enable Fingerprint / Face ID", Fingerprint],
     ["password", "Change Your Password", KeyRound],
-    ["payment_pin", profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN", LockKeyhole],
+    ["payment_pin", "Add / Change Your Payment PIN", LockKeyhole],
     ["language", "Change Your Language", Languages],
     ["whitepaper", "Read Whitepaper", BookOpen],
     ["roadmap", "Read Roadmap", Route],
@@ -600,7 +594,7 @@ export default function AccountSettings({
     two_factor: "Two-Factor Authentication",
     biometric: "Fingerprint / Face ID",
     password: "Change Your Password",
-    payment_pin: profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN",
+    payment_pin: "Add / Change Your Payment PIN",
     language: "Change Your Language",
     whitepaper: "RTR Network Whitepaper",
     roadmap: "RTR Network Roadmap",
@@ -609,11 +603,14 @@ export default function AccountSettings({
     contact: "Support & Contact",
   };
 
-  const filteredLanguages = LANGUAGE_OPTIONS.filter(({ nativeName, englishName }) => {
+  const filteredLanguages = [...LANGUAGE_OPTIONS]
+    .sort((left, right) => left.englishName.localeCompare(right.englishName))
+    .filter((item) => {
+    const nativeName = getNativeLanguageName(item);
     const query = normalizeLanguageSearch(languageQuery.trim());
     return !query ||
       normalizeLanguageSearch(nativeName).includes(query) ||
-      normalizeLanguageSearch(englishName).includes(query);
+      normalizeLanguageSearch(item.englishName).includes(query);
   });
 
   function renderDetail() {
@@ -624,7 +621,7 @@ export default function AccountSettings({
             <div className="settings-security-status">
               <ShieldCheck size={20} />
               <div>
-                <strong>Authenticator app (TOTP)</strong>
+                <strong>{t("Authenticator app (TOTP)")}</strong>
                 <span>{activeTotpFactor ? "Enabled" : "Not enabled"}</span>
               </div>
             </div>
@@ -742,7 +739,7 @@ export default function AccountSettings({
             <div className="settings-language-options">
               {filteredLanguages.length ? filteredLanguages.map((item) => (
                 <button className={language === item.value ? "selected" : ""} type="button" key={item.value} disabled={busy} onClick={() => void saveLanguage(item.value)}>
-                  <span><strong>{item.nativeName}</strong><small>{item.englishName}</small></span>
+                  <span><strong>{getNativeLanguageName(item)}</strong><small>{item.englishName}</small></span>
                   {language === item.value && <Check size={16} />}
                 </button>
               )) : <p className="settings-muted">No matching languages.</p>}
@@ -847,7 +844,7 @@ export default function AccountSettings({
             <ArrowLeft size={20} />
           </button>
           <strong className="settings-top-title">
-            {selectedAction ? actionTitles[selectedAction] : "Account Settings"}
+            {t(selectedAction ? actionTitles[selectedAction] : "Account Settings")}
           </strong>
           <div className="avatar-button" aria-hidden="true">
             {displayAvatar ? <img src={displayAvatar} alt="" /> : <UserRound size={20} />}
@@ -884,7 +881,7 @@ export default function AccountSettings({
 
         {profileError && <div className="settings-feedback error" role="alert">{profileError}</div>}
         {selectedAction ? (
-          <section className="settings-sheet" aria-label={actionTitles[selectedAction]}>
+          <section className="settings-sheet" aria-label={t(actionTitles[selectedAction])}>
             {message && <div className="settings-feedback" role="status">{message}</div>}
             {renderDetail()}
           </section>
@@ -900,8 +897,15 @@ export default function AccountSettings({
                   ? onSignOut()
                   : openAction(action)}
               >
-                <span><Icon size={18} />{label}</span>
-                <ChevronRight size={16} />
+                <span><Icon size={18} />{t(label)}</span>
+                <span className="settings-row-trailing">
+                  {action === "payment_pin" && profile && (
+                    <small className={`settings-row-status${profile.hasPaymentPin ? " active" : ""}`}>
+                      {profile.hasPaymentPin ? t("Active") : t("Not Set")}
+                    </small>
+                  )}
+                  <ChevronRight size={16} />
+                </span>
               </button>
             ))}
           </div>
