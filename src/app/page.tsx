@@ -926,10 +926,6 @@ export default function Home() {
       onBack={() => router.push("/")}
       onSignOut={signOut}
       onAvatarChanged={setAvatar}
-      onOpenTasks={() => {
-        changeTab("game");
-        router.push("/");
-      }}
     />
   );
 

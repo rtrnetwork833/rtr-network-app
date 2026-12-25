@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/auth/payment-pin";
 import { createClient } from "@/lib/supabase/server";
-
-const LANGUAGES = new Set(["English", "Français", "Español", "العربية", "Português"]);
+import { isPreferredLanguage } from "@/lib/languages";
 
 export async function GET() {
   const sessionClient = await createClient();
@@ -59,7 +58,7 @@ export async function PATCH(request: Request) {
   } catch {
     return NextResponse.json({ error: "Enter a valid language preference." }, { status: 400 });
   }
-  if (typeof body.preferred_language !== "string" || !LANGUAGES.has(body.preferred_language)) {
+  if (!isPreferredLanguage(body.preferred_language)) {
     return NextResponse.json({ error: "Choose a supported language." }, { status: 400 });
   }
 

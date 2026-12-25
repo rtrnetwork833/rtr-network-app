@@ -77,7 +77,7 @@ export default function PaymentPinModal({
                 autoComplete="current-password"
                 maxLength={6}
                 value={currentPin}
-                onChange={(event) => setCurrentPin(event.target.value.replace(/\D/g, ""))}
+                onChange={(event) => setCurrentPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
                 required
               />
             </label>
@@ -91,7 +91,7 @@ export default function PaymentPinModal({
               autoComplete={isVerify ? "current-password" : "new-password"}
               maxLength={6}
               value={pin}
-              onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
+              onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
               required
             />
           </label>
@@ -104,7 +104,7 @@ export default function PaymentPinModal({
                 autoComplete="new-password"
                 maxLength={6}
                 value={confirmation}
-                onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, ""))}
+                onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, "").slice(0, 6))}
                 required
               />
             </label>

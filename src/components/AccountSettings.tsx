@@ -25,6 +25,11 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
+import {
+  LANGUAGE_OPTIONS,
+  normalizePreferredLanguage,
+  type PreferredLanguage,
+} from "@/lib/languages";
 
 const supabase = createClient();
 const SUPPORT_EMAIL = "support@rtrnetwork.com";
@@ -32,7 +37,25 @@ const COMMUNITY_LINKS = [
   { label: "X", href: "https://x.com/RTR_Network" },
   { label: "Telegram", href: "https://t.me/RTR_Network_Official" },
 ];
-const LANGUAGES = ["English", "Français", "Español", "العربية", "Português"] as const;
+
+function totpQrImageSource(qrCode: string) {
+  const dataUrl = /^data:image\/svg\+xml((?:;[^,]*)?),([\s\S]*)$/i.exec(qrCode);
+  if (dataUrl) {
+    const metadata = dataUrl[1];
+    if (/;base64/i.test(metadata)) return qrCode;
+    const payload = dataUrl[2].replace(/%(?![0-9a-f]{2})/gi, "%25");
+    const svg = decodeURIComponent(payload);
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+  if (/^\s*<svg[\s>]/i.test(qrCode)) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrCode.trim())}`;
+  }
+  return qrCode;
+}
+
+function normalizeLanguageSearch(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+}
 
 type SettingsProfile = {
   full_name: string | null;
@@ -50,7 +73,6 @@ type SettingsAction =
   | "password"
   | "payment_pin"
   | "language"
-  | "tasks"
   | "whitepaper"
   | "roadmap"
   | "privacy"
@@ -66,7 +88,6 @@ type AccountSettingsProps = {
   onBack: () => void;
   onSignOut: () => void;
   onAvatarChanged: (url: string) => void;
-  onOpenTasks: () => void;
 };
 
 async function readResponseError(response: Response, fallback: string) {
@@ -94,7 +115,6 @@ export default function AccountSettings({
   onBack,
   onSignOut,
   onAvatarChanged,
-  onOpenTasks,
 }: AccountSettingsProps) {
   const [profile, setProfile] = useState<SettingsProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -104,7 +124,9 @@ export default function AccountSettings({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [cameraUploadBusy, setCameraUploadBusy] = useState(false);
-  const [language, setLanguage] = useState("English");
+  const [language, setLanguage] = useState<PreferredLanguage>("English");
+  const [languageQuery, setLanguageQuery] = useState("");
+  const [copiedTotpSecret, setCopiedTotpSecret] = useState(false);
   const [totpFactors, setTotpFactors] = useState<MfaFactor[]>([]);
   const [passkeyIds, setPasskeyIds] = useState<string[]>([]);
   const [mfaLoading, setMfaLoading] = useState(false);
@@ -131,9 +153,7 @@ export default function AccountSettings({
         if (!body.profile) throw new Error("Your profile settings are unavailable.");
         if (!active) return;
         setProfile(body.profile);
-        setLanguage(LANGUAGES.includes(body.profile.preferred_language as (typeof LANGUAGES)[number])
-          ? body.profile.preferred_language
-          : "English");
+        setLanguage(normalizePreferredLanguage(body.profile.preferred_language));
       })
       .catch((error: unknown) => {
         if (active) setProfileError(error instanceof Error ? error.message : "Unable to load account settings.");
@@ -180,6 +200,7 @@ export default function AccountSettings({
 
   function openAction(action: SettingsAction) {
     setSelectedAction(action);
+    if (action === "language") setLanguageQuery("");
     if (action === "payment_pin") {
       setPaymentPinMode(profile?.hasPaymentPin ? "change" : "setup");
     }
@@ -196,6 +217,18 @@ export default function AccountSettings({
     } catch (error) {
       console.error("Unable to copy RTR account number:", error);
       setMessage("Unable to copy the account number. Check clipboard permissions.");
+    }
+  }
+
+  async function copyTotpSecret() {
+    if (!totpSecret) return;
+    try {
+      await navigator.clipboard.writeText(totpSecret);
+      setCopiedTotpSecret(true);
+      window.setTimeout(() => setCopiedTotpSecret(false), 1400);
+    } catch (error) {
+      console.error("Unable to copy authenticator setup key:", error);
+      setMessage("Unable to copy the setup key. Check clipboard permissions.");
     }
   }
 
@@ -451,23 +484,25 @@ export default function AccountSettings({
   async function changeSignInPassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage(null);
-    if (!displayEmail.includes("@")) {
-      setMessage("A verified account email is required to change your sign-in PIN.");
-      return;
-    }
-    if (!/^\d{6}$/.test(newPassword) || newPassword !== confirmPassword) {
-      setMessage("Enter and confirm the same 6-digit sign-in PIN.");
+    if (
+      !/^\d{6}$/.test(currentPassword) ||
+      !/^\d{6}$/.test(newPassword) ||
+      newPassword !== confirmPassword
+    ) {
+      setMessage("Enter your current 6-digit PIN and confirm the same new 6-digit sign-in PIN.");
       return;
     }
     setBusy(true);
     try {
-      const { error: currentError } = await supabase.auth.signInWithPassword({
-        email: displayEmail,
-        password: currentPassword,
+      const response = await fetch("/api/auth/change-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPin: currentPassword, newPin: newPassword }),
+        cache: "no-store",
       });
-      if (currentError) throw new Error("Your current password or sign-in PIN is incorrect.");
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
-      if (updateError) throw updateError;
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to update your sign-in PIN."));
+      }
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -506,7 +541,7 @@ export default function AccountSettings({
     }
   }
 
-  async function saveLanguage(nextLanguage: string) {
+  async function saveLanguage(nextLanguage: PreferredLanguage) {
     setBusy(true);
     setMessage(null);
     try {
@@ -553,7 +588,6 @@ export default function AccountSettings({
     ["password", "Change Your Password", KeyRound],
     ["payment_pin", profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN", LockKeyhole],
     ["language", "Change Your Language", Languages],
-    ["tasks", "Tasks", Check],
     ["whitepaper", "Read Whitepaper", BookOpen],
     ["roadmap", "Read Roadmap", Route],
     ["privacy", "Privacy Policy", ShieldCheck],
@@ -568,13 +602,19 @@ export default function AccountSettings({
     password: "Change Your Password",
     payment_pin: profile?.hasPaymentPin ? "Change Payment PIN" : "Add Payment PIN",
     language: "Change Your Language",
-    tasks: "Tasks",
     whitepaper: "RTR Network Whitepaper",
     roadmap: "RTR Network Roadmap",
     privacy: "Privacy Policy",
     about: "About RTR Network",
     contact: "Support & Contact",
   };
+
+  const filteredLanguages = LANGUAGE_OPTIONS.filter(({ nativeName, englishName }) => {
+    const query = normalizeLanguageSearch(languageQuery.trim());
+    return !query ||
+      normalizeLanguageSearch(nativeName).includes(query) ||
+      normalizeLanguageSearch(englishName).includes(query);
+  });
 
   function renderDetail() {
     switch (selectedAction) {
@@ -599,10 +639,22 @@ export default function AccountSettings({
                 <p>Scan this QR code with an authenticator app, then enter the 6-digit code it generates.</p>
                 <img
                   className="settings-totp-qr"
-                  src={`data:image/svg+xml;utf-8,${encodeURIComponent(totpQrCode)}`}
+                  src={totpQrImageSource(totpQrCode)}
                   alt="Authenticator setup QR code"
                 />
-                {totpSecret && <code className="settings-totp-secret">{totpSecret}</code>}
+                {totpSecret && (
+                  <div className="settings-totp-secret-row">
+                    <code className="settings-totp-secret">{totpSecret}</code>
+                    <button
+                      className="settings-totp-copy"
+                      type="button"
+                      onClick={() => void copyTotpSecret()}
+                    >
+                      <Copy size={15} />
+                      {copiedTotpSecret ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                )}
                 <form onSubmit={(event) => { event.preventDefault(); void verifyTotp(); }}>
                   <label>
                     6-digit verification code
@@ -662,14 +714,14 @@ export default function AccountSettings({
           <div className="settings-detail-content">
             <p className="settings-muted">Verify your current credential, then set a new 6-digit sign-in PIN. This is separate from your Payment PIN.</p>
             <form className="settings-form" onSubmit={(event) => void changeSignInPassword(event)}>
-              <label>Current password / sign-in PIN
-                <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={64} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+              <label>Current 6-digit sign-in PIN
+                <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={6} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
               <label>New 6-digit sign-in PIN
-                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value.replace(/\D/g, ""))} required />
+                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
               <label>Confirm new sign-in PIN
-                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value.replace(/\D/g, ""))} required />
+                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
               <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? "Updating..." : "Update sign-in PIN"}</button>
             </form>
@@ -679,20 +731,22 @@ export default function AccountSettings({
         return (
           <div className="settings-detail-content">
             <p className="settings-muted">Choose a preferred language for your account.</p>
+            <input
+              className="settings-language-search"
+              type="search"
+              value={languageQuery}
+              onChange={(event) => setLanguageQuery(event.target.value)}
+              placeholder="Search languages"
+              aria-label="Search languages"
+            />
             <div className="settings-language-options">
-              {LANGUAGES.map((item) => (
-                <button className={language === item ? "selected" : ""} type="button" key={item} disabled={busy} onClick={() => void saveLanguage(item)}>
-                  {item}{language === item && <Check size={16} />}
+              {filteredLanguages.length ? filteredLanguages.map((item) => (
+                <button className={language === item.value ? "selected" : ""} type="button" key={item.value} disabled={busy} onClick={() => void saveLanguage(item.value)}>
+                  <span><strong>{item.nativeName}</strong><small>{item.englishName}</small></span>
+                  {language === item.value && <Check size={16} />}
                 </button>
-              ))}
+              )) : <p className="settings-muted">No matching languages.</p>}
             </div>
-          </div>
-        );
-      case "tasks":
-        return (
-          <div className="settings-detail-content">
-            <p className="settings-muted">Open the Node quests area to review available ecosystem tasks.</p>
-            <button className="settings-primary-button" type="button" onClick={onOpenTasks}>Open Tasks</button>
           </div>
         );
       case "whitepaper":
@@ -844,9 +898,7 @@ export default function AccountSettings({
                 disabled={action === "payment_pin" && !profile}
                 onClick={() => action === "sign_out"
                   ? onSignOut()
-                  : action === "tasks"
-                    ? openAction("tasks")
-                    : openAction(action)}
+                  : openAction(action)}
               >
                 <span><Icon size={18} />{label}</span>
                 <ChevronRight size={16} />
