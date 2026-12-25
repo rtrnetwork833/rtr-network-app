@@ -26,6 +26,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
 import LanguagePickerModal from "@/components/LanguagePickerModal";
+import { INVALID_TOTP_CODE_MESSAGE } from "@/lib/auth/totp";
 import type { PreferredLanguage } from "@/lib/languages";
 import { useTranslation } from "@/context/LanguageContext";
 
@@ -73,6 +74,7 @@ type SettingsAction =
   | "about"
   | "contact";
 type MfaFactor = { id: string; factor_type: string; status: string; friendly_name?: string };
+type TotpDisableMethod = "authenticator" | "payment_pin";
 
 type AccountSettingsProps = {
   userId: string;
@@ -128,6 +130,9 @@ export default function AccountSettings({
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpQrCode, setTotpQrCode] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
+  const [disableTotpOpen, setDisableTotpOpen] = useState(false);
+  const [disableTotpMethod, setDisableTotpMethod] = useState<TotpDisableMethod>("authenticator");
+  const [disableTotpCredential, setDisableTotpCredential] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -292,6 +297,23 @@ export default function AccountSettings({
     setBusy(true);
     setMessage(null);
     try {
+      const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
+      if (factorsError) throw factorsError;
+      const existingFactors = ((factorsData?.all ?? []) as MfaFactor[])
+        .filter((factor) => factor.factor_type === "totp");
+      const activeFactor = existingFactors.find((factor) => factor.status === "verified");
+      if (activeFactor) {
+        setTotpFactors(existingFactors);
+        setMessage(t("2FA Active & Protected"));
+        return;
+      }
+
+      for (const factor of existingFactors.filter((item) => item.status === "unverified")) {
+        const { error: cleanupError } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+        if (cleanupError) throw cleanupError;
+      }
+
+      setTotpFactors(existingFactors.filter((factor) => factor.status === "verified"));
       const { data, error } = await supabase.auth.mfa.enroll({
         factorType: "totp",
         friendlyName: "RTR Network Authenticator",
@@ -309,7 +331,7 @@ export default function AccountSettings({
   }
 
   async function verifyTotp() {
-    if (!totpFactorId || !/^\d{6}$/.test(totpCode)) return;
+    if (!totpFactorId || !/^\d{6,8}$/.test(totpCode)) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -323,9 +345,10 @@ export default function AccountSettings({
       setTotpQrCode(null);
       setTotpCode("");
       await refreshMfaFactors();
-      setMessage("Authenticator app 2FA is enabled.");
+      setMessage(t("Authenticator app 2FA is enabled."));
     } catch (mfaError) {
-      setMessage(mfaError instanceof Error ? mfaError.message : "Unable to verify the authenticator code.");
+      console.error("Authenticator verification failed:", mfaError);
+      setMessage(t(INVALID_TOTP_CODE_MESSAGE));
     } finally {
       setBusy(false);
     }
@@ -333,13 +356,33 @@ export default function AccountSettings({
 
   async function disableTotp() {
     if (!activeTotpFactor) return;
+    const validCredential = disableTotpMethod === "authenticator"
+      ? /^\d{6,8}$/.test(disableTotpCredential)
+      : /^\d{6}$/.test(disableTotpCredential);
+    if (!validCredential) return;
+
     setBusy(true);
     setMessage(null);
     try {
-      const { error } = await supabase.auth.mfa.unenroll({ factorId: activeTotpFactor.id });
-      if (error) throw error;
+      const response = await fetch("/api/auth/disable-2fa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          factorId: activeTotpFactor.id,
+          method: disableTotpMethod,
+          ...(disableTotpMethod === "authenticator"
+            ? { code: disableTotpCredential }
+            : { pin: disableTotpCredential }),
+        }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to disable 2FA."));
+      }
       await refreshMfaFactors();
-      setMessage("Authenticator app 2FA has been disabled.");
+      setDisableTotpOpen(false);
+      setDisableTotpCredential("");
+      setMessage(t("Authenticator app 2FA has been disabled."));
     } catch (mfaError) {
       setMessage(mfaError instanceof Error ? mfaError.message : "Unable to disable authenticator app 2FA.");
     } finally {
@@ -602,64 +645,194 @@ export default function AccountSettings({
       case "two_factor":
         return (
           <div className="settings-detail-content">
-            <div className="settings-security-status">
-              <ShieldCheck size={20} />
+            <div className={`settings-security-status${activeTotpFactor ? " is-active" : ""}`}>
+              <span className="settings-security-badge"><ShieldCheck size={19} /></span>
               <div>
-                <strong>{t("Authenticator app (TOTP)")}</strong>
-                <span>{activeTotpFactor ? t("Enabled") : t("Not enabled")}</span>
+                <strong>{activeTotpFactor ? t("2FA Active & Protected") : t("Authenticator app (TOTP)")}</strong>
+                <span>{activeTotpFactor ? t("Authenticator app verification is enabled.") : t("Not enabled")}</span>
               </div>
             </div>
             {mfaLoading ? <p className="settings-muted">{t("Checking your 2FA status...")}</p> : null}
-            {!activeTotpFactor && !totpFactorId && (
-              <button className="settings-primary-button" type="button" disabled={busy || mfaLoading} onClick={() => void enrollTotp()}>
-                {t("Set up authenticator app")}
-              </button>
-            )}
-            {totpFactorId && totpQrCode && (
-              <div className="settings-factor-setup">
-                <p>Scan this QR code with an authenticator app, then enter the 6-digit code it generates.</p>
-                <img
-                  className="settings-totp-qr"
-                  src={totpQrImageSource(totpQrCode)}
-                  alt="Authenticator setup QR code"
-                />
-                {totpSecret && (
-                  <div className="settings-totp-secret-row">
-                    <code className="settings-totp-secret">{totpSecret}</code>
-                    <button
-                      className="settings-totp-copy"
-                      type="button"
-                      onClick={() => void copyTotpSecret()}
-                    >
-                      <Copy size={15} />
-                      {copiedTotpSecret ? t("Copied") : t("Copy")}
-                    </button>
+            {activeTotpFactor && (
+              <>
+                <button
+                  className="settings-danger-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setDisableTotpOpen(true);
+                    setDisableTotpCredential("");
+                    setMessage(null);
+                  }}
+                >
+                  {t("Disable 2FA")}
+                </button>
+                {disableTotpOpen && (
+                  <div className="settings-2fa-disable">
+                    <p>{t("Verify with an authenticator code or Payment PIN before disabling 2FA.")}</p>
+                    {profile?.hasPaymentPin && (
+                      <div className="settings-2fa-methods" role="group" aria-label={t("Verification method")}>
+                        <button
+                          type="button"
+                          className={disableTotpMethod === "authenticator" ? "selected" : ""}
+                          aria-pressed={disableTotpMethod === "authenticator"}
+                          onClick={() => {
+                            setDisableTotpMethod("authenticator");
+                            setDisableTotpCredential("");
+                            setMessage(null);
+                          }}
+                        >
+                          {t("Authenticator code")}
+                        </button>
+                        <button
+                          type="button"
+                          className={disableTotpMethod === "payment_pin" ? "selected" : ""}
+                          aria-pressed={disableTotpMethod === "payment_pin"}
+                          onClick={() => {
+                            setDisableTotpMethod("payment_pin");
+                            setDisableTotpCredential("");
+                            setMessage(null);
+                          }}
+                        >
+                          {t("Payment PIN")}
+                        </button>
+                      </div>
+                    )}
+                    <form onSubmit={(event) => { event.preventDefault(); void disableTotp(); }}>
+                      <label>
+                        {disableTotpMethod === "authenticator"
+                          ? t("Authenticator Verification Code")
+                          : t("6-Digit Payment PIN")}
+                        <input
+                          type={disableTotpMethod === "payment_pin" ? "password" : "text"}
+                          inputMode="numeric"
+                          autoComplete={disableTotpMethod === "payment_pin" ? "current-password" : "one-time-code"}
+                          maxLength={disableTotpMethod === "payment_pin" ? 6 : 8}
+                          value={disableTotpCredential}
+                          onChange={(event) => setDisableTotpCredential(
+                            event.target.value.replace(/\s/g, "").replace(/\D/g, "")
+                              .slice(0, disableTotpMethod === "payment_pin" ? 6 : 8),
+                          )}
+                          required
+                        />
+                      </label>
+                      <div className="settings-2fa-actions">
+                        <button
+                          className="settings-secondary-button"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setDisableTotpOpen(false);
+                            setDisableTotpCredential("");
+                            setMessage(null);
+                          }}
+                        >
+                          {t("Cancel")}
+                        </button>
+                        <button
+                          className="settings-danger-button"
+                          type="submit"
+                          disabled={busy || (disableTotpMethod === "authenticator"
+                            ? !/^\d{6,8}$/.test(disableTotpCredential)
+                            : !/^\d{6}$/.test(disableTotpCredential))}
+                        >
+                          {busy ? t("Verifying...") : t("Confirm & Disable 2FA")}
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 )}
-                <form onSubmit={(event) => { event.preventDefault(); void verifyTotp(); }}>
-                  <label>
-                    {t("6-digit verification code")}
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={totpCode}
-                      onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ""))}
-                    />
-                  </label>
-                  <button className="settings-primary-button" type="submit" disabled={busy || totpCode.length !== 6}>
-                    {busy ? t("Verifying...") : t("Verify & Enable 2FA")}
-                  </button>
-                </form>
+              </>
+            )}
+            {!activeTotpFactor && (
+              <div className="settings-2fa-steps">
+                <section className="settings-2fa-step">
+                  <header>
+                    <span>1</span>
+                    <h3>{t("Step 1 — Install an Authenticator App")}</h3>
+                  </header>
+                  <p>{t("Download and install Google Authenticator, Microsoft Authenticator, or Authy on your device to generate time-based security codes.")}</p>
+                  <div className="settings-2fa-store-links">
+                    <a href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2" target="_blank" rel="noreferrer">
+                      {t("Google Play")} <ArrowUpRight size={14} />
+                    </a>
+                    <a href="https://apps.apple.com/app/google-authenticator/id388497605" target="_blank" rel="noreferrer">
+                      {t("App Store")} <ArrowUpRight size={14} />
+                    </a>
+                  </div>
+                </section>
+                <section className="settings-2fa-step">
+                  <header>
+                    <span>2</span>
+                    <h3>{t("Step 2 — Scan QR Code or Copy Setup Key")}</h3>
+                  </header>
+                  {totpFactorId && totpQrCode ? (
+                    <>
+                      <img
+                        className="settings-totp-qr"
+                        src={totpQrImageSource(totpQrCode)}
+                        alt={t("Authenticator setup QR code")}
+                      />
+                      {totpSecret && (
+                        <div className="settings-totp-secret-row">
+                          <code className="settings-totp-secret">{totpSecret}</code>
+                          <button
+                            className="settings-totp-copy"
+                            type="button"
+                            onClick={() => void copyTotpSecret()}
+                          >
+                            <Copy size={15} />
+                            {copiedTotpSecret ? t("Copied!") : t("Copy")}
+                          </button>
+                        </div>
+                      )}
+                      <p className="settings-2fa-security-note">
+                        <ShieldCheck size={15} />
+                        {t("Back up this setup key securely so you can restore 2FA if you switch devices.")}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>{t("Start setup to generate your QR code and setup key.")}</p>
+                      <button className="settings-primary-button" type="button" disabled={busy || mfaLoading} onClick={() => void enrollTotp()}>
+                        {busy ? t("Preparing secure setup...") : t("Set up authenticator app")}
+                      </button>
+                    </>
+                  )}
+                </section>
+                <section className="settings-2fa-step">
+                  <header>
+                    <span>3</span>
+                    <h3>{t("Step 3 — Enter Verification Code")}</h3>
+                  </header>
+                  {totpFactorId ? (
+                    <>
+                      <p>{t("Enter the live rotating code shown in your authenticator app before the timer resets.")}</p>
+                      <form onSubmit={(event) => { event.preventDefault(); void verifyTotp(); }}>
+                        <label>
+                          {t("Authenticator Verification Code")}
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={8}
+                            value={totpCode}
+                            onChange={(event) => setTotpCode(
+                              event.target.value.replace(/\s/g, "").replace(/\D/g, "").slice(0, 8),
+                            )}
+                          />
+                        </label>
+                        <button className="settings-primary-button" type="submit" disabled={busy || !/^\d{6,8}$/.test(totpCode)}>
+                          {busy ? t("Verifying...") : t("Verify & Enable 2FA")}
+                        </button>
+                      </form>
+                    </>
+                  ) : (
+                    <p>{t("Your verification code entry will appear after you generate your setup key.")}</p>
+                  )}
+                </section>
               </div>
             )}
-            {activeTotpFactor && (
-              <button className="settings-danger-button" type="button" disabled={busy} onClick={() => void disableTotp()}>
-                {t("Disable authenticator app 2FA")}
-              </button>
-            )}
-            <p className="settings-muted">Authenticator codes are verified by Supabase Auth. Keep your authenticator available when signing in from a new session.</p>
           </div>
         );
       case "biometric":

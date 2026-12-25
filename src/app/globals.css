@@ -122,9 +122,14 @@ button { font: inherit; }
 .settings-detail-content { display: grid; gap: 15px; }
 .settings-muted { color: #94A3B8; font-size: 12px; line-height: 1.65; }
 .settings-security-status { display: flex; align-items: center; gap: 12px; padding: 14px; color: #60A5FA; background: #071224; border: 1px solid #1E3A6E; border-radius: 12px; }
-.settings-security-status strong, .settings-security-status span { display: block; }
-.settings-security-status strong { color: #FFFFFF; font-size: 13px; }
-.settings-security-status span { margin-top: 4px; color: #94A3B8; font-size: 11px; }
+.settings-security-status.is-active { background: #0D1B33; border-color: rgba(74, 222, 128, .38); }
+.settings-security-badge { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; color: #60A5FA; background: rgba(37, 99, 235, .16); border-radius: 11px; }
+.settings-security-status.is-active .settings-security-badge { color: #4ADE80; background: rgba(34, 197, 94, .14); box-shadow: 0 0 16px rgba(34, 197, 94, .14); }
+.settings-security-status.is-active strong { color: #BBF7D0; }
+.settings-security-status.is-active > div > span { color: #86EFAC; }
+.settings-security-status > div > strong, .settings-security-status > div > span { display: block; }
+.settings-security-status > div > strong { color: #FFFFFF; font-size: 13px; }
+.settings-security-status > div > span { margin-top: 4px; color: #94A3B8; font-size: 11px; }
 .settings-primary-button, .settings-danger-button { min-height: 46px; width: 100%; padding: 12px 14px; color: #FFFFFF; background: linear-gradient(135deg, #2563EB, #1D4ED8); border: 1px solid #3B82F6; border-radius: 12px; font-size: 12px; font-weight: 800; cursor: pointer; }
 .settings-primary-button:disabled, .settings-danger-button:disabled { cursor: not-allowed; opacity: .55; }
 .settings-danger-button { color: #FCA5A5; background: rgba(127, 29, 29, .22); border-color: rgba(248, 113, 113, .3); }
@@ -133,7 +138,26 @@ button { font: inherit; }
 .settings-form input, .settings-form textarea, .settings-detail-content label input, .payment-pin-dialog input { width: 100%; min-height: 45px; padding: 11px 12px; color: #FFFFFF; background: #071224; border: 1px solid #1E3A6E; border-radius: 10px; outline: none; font: inherit; font-size: 13px; }
 .settings-form input:focus, .settings-form textarea:focus, .settings-detail-content label input:focus, .payment-pin-dialog input:focus { border-color: #3B82F6; box-shadow: 0 0 0 3px rgba(37, 99, 235, .14); }
 .settings-form textarea { resize: vertical; }
-.settings-factor-setup { display: grid; gap: 13px; color: #CBD5E1; font-size: 12px; line-height: 1.6; }
+.settings-2fa-steps { display: grid; gap: 11px; }
+.settings-2fa-step, .settings-2fa-disable { display: grid; gap: 11px; padding: 14px; color: #CBD5E1; background: #0D1B33; border: 1px solid #1E3A6E; border-radius: 12px; }
+.settings-2fa-step > header { display: flex; align-items: center; gap: 10px; }
+.settings-2fa-step > header > span { width: 27px; height: 27px; flex: 0 0 auto; display: grid; place-items: center; color: #FFFFFF; background: #2563EB; border-radius: 9px; font-size: 12px; font-weight: 800; }
+.settings-2fa-step h3 { color: #FFFFFF; font-size: 12px; line-height: 1.45; }
+.settings-2fa-step > p, .settings-2fa-disable > p { color: #94A3B8; font-size: 11px; line-height: 1.6; }
+.settings-2fa-store-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-2fa-store-links a { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 10px; color: #BFDBFE; background: #071224; border: 1px solid #1E3A6E; border-radius: 9px; text-decoration: none; font-size: 10px; font-weight: 700; }
+.settings-2fa-store-links a:hover { color: #FFFFFF; background: #13264A; border-color: #3B82F6; }
+.settings-2fa-security-note { display: flex; align-items: flex-start; gap: 7px; color: #93C5FD !important; }
+.settings-2fa-security-note svg { flex: 0 0 auto; margin-top: 1px; }
+.settings-2fa-methods { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; background: #071224; border: 1px solid #1E3A6E; border-radius: 10px; }
+.settings-2fa-methods button, .settings-secondary-button { min-height: 38px; padding: 8px 10px; color: #94A3B8; background: transparent; border: 1px solid transparent; border-radius: 8px; font-size: 10px; font-weight: 700; cursor: pointer; }
+.settings-2fa-methods button.selected { color: #FFFFFF; background: #102447; border-color: #2563EB; }
+.settings-2fa-disable form { display: grid; gap: 11px; }
+.settings-2fa-disable label { display: grid; gap: 7px; color: #CBD5E1; font-size: 11px; font-weight: 700; }
+.settings-2fa-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.settings-secondary-button { color: #CBD5E1; background: #071224; border-color: #1E3A6E; }
+.settings-secondary-button:hover { background: #13264A; border-color: #3B82F6; }
+.settings-2fa-actions .settings-danger-button { min-height: 38px; padding: 8px; font-size: 10px; }
 .settings-totp-qr { display: block; width: 180px; height: 180px; margin: 0 auto; padding: 9px; background: #FFFFFF; border-radius: 12px; object-fit: contain; }
 .settings-totp-secret { display: block; padding: 10px; color: #BFDBFE; background: #071224; border: 1px solid #1E3A6E; border-radius: 9px; text-align: center; overflow-wrap: anywhere; }
 .settings-totp-secret-row { display: flex; align-items: stretch; gap: 8px; }
