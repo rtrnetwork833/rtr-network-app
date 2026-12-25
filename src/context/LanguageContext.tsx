@@ -6,7 +6,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -18,6 +17,7 @@ import {
   type LanguageOption,
   type PreferredLanguage,
 } from "@/lib/languages";
+import { isTranslationText, TRANSLATION_TEXT } from "@/lib/translation-strings";
 
 const LANGUAGE_STORAGE_KEY = "rtr_preferred_language";
 const TRANSLATION_CACHE_KEY = "rtr_translation_cache_v1";
@@ -45,6 +45,7 @@ type LanguageContextValue = {
   language: PreferredLanguage;
   setLanguage: (language: PreferredLanguage, persistProfile?: boolean) => Promise<void>;
   t: (text: string) => string;
+  translationRevision: number;
 };
 
 const CORE_TRANSLATIONS: Partial<Record<PreferredLanguage, readonly string[]>> = {
@@ -64,7 +65,7 @@ const CORE_TRANSLATIONS: Partial<Record<PreferredLanguage, readonly string[]>> =
   "Nigerian Pidgin": ["Dashboard", "Upgrade", "Market", "Trading", "Game", "Portfolio", "TOTAL WEY DON GATHER", "Send", "Nodes Wey Dey Active", "Language Wey You Prefer", "Account Settings", "Add / Change Your Payment PIN", "Active", "Never Set Am", "Log in", "Create account"],
 };
 
-const rtlLanguages = new Set(["Arabic", "Urdu", "Hebrew", "Persian", "Pashto", "Yiddish"]);
+const rtlLanguages = new Set(["Arabic", "Urdu", "Hebrew", "Persian"]);
 const translationCache = new Map<string, string>();
 const supabase = createClient();
 
@@ -78,13 +79,6 @@ function applyLanguageToDocument(language: PreferredLanguage) {
   const option = optionFor(language);
   document.documentElement.lang = option.locale ?? option.code;
   document.documentElement.dir = rtlLanguages.has(language) ? "rtl" : "ltr";
-  document.cookie = `googtrans=/en/${option.code};path=/;SameSite=Lax`;
-
-  const selector = document.querySelector<HTMLSelectElement>(".goog-te-combo");
-  if (selector && Array.from(selector.options).some((item) => item.value === option.code)) {
-    selector.value = option.code;
-    selector.dispatchEvent(new Event("change", { bubbles: true }));
-  }
 }
 
 function applyCachedLanguage(language: PreferredLanguage) {
@@ -98,10 +92,9 @@ function applyCachedLanguage(language: PreferredLanguage) {
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<PreferredLanguage>("English");
-  const currentLanguage = useRef<PreferredLanguage>("English");
+  const [translationRevision, setTranslationRevision] = useState(0);
 
   const applyLanguage = useCallback((nextLanguage: PreferredLanguage) => {
-    currentLanguage.current = nextLanguage;
     setLanguageState(nextLanguage);
     applyCachedLanguage(nextLanguage);
   }, []);
@@ -123,7 +116,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
       if (savedLanguage) {
         const preferredLanguage = normalizePreferredLanguage(savedLanguage);
-        currentLanguage.current = preferredLanguage;
         applyLanguageToDocument(preferredLanguage);
         window.setTimeout(() => {
           if (active) setLanguageState(preferredLanguage);
@@ -134,7 +126,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         const parsed: unknown = JSON.parse(cached);
         if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
           for (const [key, value] of Object.entries(parsed)) {
-            if (typeof value === "string") translationCache.set(key, value);
+            if (typeof value === "string" && isTranslationText(key.slice(key.indexOf(":") + 1))) {
+              translationCache.set(key, value);
+            }
           }
         }
       }
@@ -194,27 +188,62 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
 
   useEffect(() => {
-    const applyWidgetLanguage = () => {
-      const option = optionFor(currentLanguage.current);
-      const selector = document.querySelector<HTMLSelectElement>(".goog-te-combo");
-      if (!selector || !Array.from(selector.options).some((item) => item.value === option.code)) return false;
-      if (selector.value !== option.code) {
-        selector.value = option.code;
-        selector.dispatchEvent(new Event("change", { bubbles: true }));
+    if (language === "English") return;
+
+    const builtInTexts = new Set<string>(
+      CORE_TEXT.filter((text, index) => CORE_TRANSLATIONS[language]?.[index]),
+    );
+    const seenTexts = new Set<string>();
+    const missingTexts = TRANSLATION_TEXT.filter((text) => {
+      if (seenTexts.has(text)) return false;
+      seenTexts.add(text);
+      return !builtInTexts.has(text) && !translationCache.has(`${language}:${text}`);
+    });
+    if (missingTexts.length === 0) return;
+
+    const controller = new AbortController();
+    const translateMissingTexts = async () => {
+      for (let index = 0; index < missingTexts.length; index += 20) {
+        const texts = missingTexts.slice(index, index + 20);
+        const response = await fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language, texts }),
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const result = await response.json() as {
+          translations?: Record<string, string>;
+          failedCount?: number;
+          error?: string;
+        };
+        if (!response.ok || !result.translations) {
+          throw new Error(result.error || "Unable to translate interface labels.");
+        }
+        if (result.failedCount) {
+          console.warn(`${result.failedCount} interface labels could not be translated.`);
+        }
+        for (const [source, translated] of Object.entries(result.translations)) {
+          if (isTranslationText(source) && typeof translated === "string") {
+            translationCache.set(`${language}:${source}`, translated);
+          }
+        }
+        try {
+          const entries = Array.from(translationCache.entries()).slice(-2000);
+          localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+        } catch (error) {
+          console.error("Unable to cache translated interface labels:", error);
+        }
+        setTranslationRevision((revision) => revision + 1);
       }
-      return true;
     };
 
-    const observer = new MutationObserver(() => {
-      if (applyWidgetLanguage()) observer.disconnect();
+    void translateMissingTexts().catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        console.error("Unable to translate interface labels:", error);
+      }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener("rtr-google-translate-ready", applyWidgetLanguage);
-    applyWidgetLanguage();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("rtr-google-translate-ready", applyWidgetLanguage);
-    };
+    return () => controller.abort();
   }, [language]);
 
   const setLanguage = useCallback(async (nextLanguage: PreferredLanguage, persistProfile = true) => {
@@ -245,6 +274,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [applyLanguage]);
 
   const t = useCallback((text: string) => {
+    if (language === "English" || !isTranslationText(text)) return text;
     const key = `${language}:${text}`;
     const cached = translationCache.get(key);
     if (cached) return cached;
@@ -252,7 +282,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return index >= 0 ? CORE_TRANSLATIONS[language]?.[index] ?? text : text;
   }, [language]);
 
-  const value = useMemo(() => ({ language, setLanguage, t }), [language, setLanguage, t]);
+  const value = useMemo(
+    () => ({ language, setLanguage, t, translationRevision }),
+    [language, setLanguage, t, translationRevision],
+  );
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 

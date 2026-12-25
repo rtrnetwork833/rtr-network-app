@@ -467,6 +467,7 @@ export default function Home() {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const { requirePaymentPin } = usePaymentPin();
   const [user, setUser] = useState<User | null>(null);
   const [activeWalletAddress, setActiveWalletAddress] = useState<Address | null>(null);
@@ -940,8 +941,8 @@ export default function Home() {
           <div><strong>RTR NETWORK</strong><span>SECURE NODE PLATFORM</span></div>
         </div>
         <div className="header-actions">
-          <button className="icon-button" aria-label="Notifications"><Bell size={18} /></button>
-          <button className="avatar-button" aria-label="Open account settings" onClick={() => router.push("/settings")}>
+          <button className="icon-button" aria-label={t("Notifications")}><Bell size={18} /></button>
+          <button className="avatar-button" aria-label={t("Open account settings")} onClick={() => router.push("/settings")}>
             {avatar ? <img src={avatar} alt="Profile" /> : <UserRound size={20} />}
           </button>
         </div>
@@ -950,9 +951,9 @@ export default function Home() {
       {view === "dashboard" && (
         <section className="identity-row">
           <div className="greeting" aria-live="polite">
-            {profileLoading ? <span className="greeting-skeleton" aria-label="Loading profile name" /> : profileName ? <h1>Hello, {profileName}</h1> : <h1>Hello</h1>}
+            {profileLoading ? <span className="greeting-skeleton" aria-label={t("Loading profile name")} /> : profileName ? <h1>{t("Hello")}, {profileName}</h1> : <h1>{t("Hello")}</h1>}
           </div>
-          <div className="status-pill">{profileName && <strong>{profileName}</strong>}<span /> Node online</div>
+          <div className="status-pill">{profileName && <strong>{profileName}</strong>}<span /> {t("Node online")}</div>
         </section>
       )}
 
@@ -962,7 +963,7 @@ export default function Home() {
         {view === "upgrades" && <Upgrades onPurchase={purchase} requirePaymentPin={requirePaymentPin} activations={activations} isFreeActivationPending={isFreeActivationPending} />}
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <TradingDesk />}
-        {view === "game" && <PlaceholderView icon={<Gamepad2 />} title="Node quests" text="Complete community missions to unlock bonus points." />}
+        {view === "game" && <PlaceholderView icon={<Gamepad2 />} title={t("Node quests")} text="Complete community missions to unlock bonus points." />}
         {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeWalletAddress} solanaAddress={solanaAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
       </section>
 
@@ -976,12 +977,12 @@ export default function Home() {
       )}
 
       <nav className="bottom-nav" aria-label="Primary navigation">
-        <NavItem icon={<LayoutDashboard />} label="Dashboard" active={view === "dashboard"} onClick={() => changeTab("dashboard")} />
-        <NavItem icon={<Crown />} label="Upgrades" active={view === "upgrades"} onClick={() => changeTab("upgrades")} />
-        <NavItem icon={<TrendingUp />} label="Market" active={view === "market"} onClick={() => changeTab("market")} />
-        <NavItem icon={<Activity />} label="Trading" active={view === "trading"} onClick={() => changeTab("trading")} />
-        <NavItem icon={<Gamepad2 />} label="Game" active={view === "game"} onClick={() => changeTab("game")} />
-        <NavItem icon={<WalletIcon />} label="Portfolio" active={view === "portfolio"} onClick={() => changeTab("portfolio")} />
+        <NavItem icon={<LayoutDashboard />} label={t("Dashboard")} active={view === "dashboard"} onClick={() => changeTab("dashboard")} />
+        <NavItem icon={<Crown />} label={t("Upgrades")} active={view === "upgrades"} onClick={() => changeTab("upgrades")} />
+        <NavItem icon={<TrendingUp />} label={t("Market")} active={view === "market"} onClick={() => changeTab("market")} />
+        <NavItem icon={<Activity />} label={t("Trading")} active={view === "trading"} onClick={() => changeTab("trading")} />
+        <NavItem icon={<Gamepad2 />} label={t("Game")} active={view === "game"} onClick={() => changeTab("game")} />
+        <NavItem icon={<WalletIcon />} label={t("Portfolio")} active={view === "portfolio"} onClick={() => changeTab("portfolio")} />
       </nav>
 
     </main>
@@ -1046,8 +1047,8 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
       </div>
     </div>
     <div className="section-heading"><div><span className="eyebrow">{t("ACTIVE NODE")}</span><h2>{currentActivation?.tier ?? t("Collection protocol")}</h2></div>{currentActivation && <span className="live-dot">{t("LIVE")}</span>}</div>
-    <div className="ring-wrap"><div className="progress-ring" style={{ "--progress": `${progress * 3.6}deg` } as React.CSSProperties}><div className="ring-inner"><Sparkles size={17} /><strong>{formatTime(remaining)}</strong><span>{currentActivation ? "Accumulating" : "Ready to collect"}</span></div></div></div>
-    <section className="active-nodes-panel" aria-label="Active mining nodes">
+    <div className="ring-wrap"><div className="progress-ring" style={{ "--progress": `${progress * 3.6}deg` } as React.CSSProperties}><div className="ring-inner"><Sparkles size={17} /><strong>{formatTime(remaining)}</strong><span>{currentActivation ? t("Accumulating") : t("Ready to collect")}</span></div></div></div>
+    <section className="active-nodes-panel" aria-label={t("Active mining nodes")}>
       <h3>{t("Active Nodes")}</h3>
       {activeActivations.length > 0 ? (
         <div className="active-node-list">
@@ -1066,7 +1067,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
       ) : <p className="active-nodes-empty">{t("No active mining nodes.")}</p>}
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
-    <div className="metric-grid"><div><span>Network</span><strong>Base Mainnet</strong></div></div>
+    <div className="metric-grid"><div><span>{t("Network")}</span><strong>{t("Base Mainnet")}</strong></div></div>
     {showSendModal && <SendRtrModal balance={balance} senderId={userId} onBalanceUpdated={onBalanceUpdated} onClose={() => setShowSendModal(false)} onViewUpgradePlans={onViewUpgradePlans} />}
   </div>;
 }
@@ -1075,6 +1076,7 @@ type ReferralReferee = { id: string; label: string; joinedAt: string | null; isP
 type ReferralProfileRow = { id: string; full_name: string | null; email: string | null; created_at: string | null };
 
 function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCommissionsChange?: (total: number) => void }) {
+  const { t } = useTranslation();
   const [refereeCount, setRefereeCount] = useState<number | null>(null);
   const [premiumCount, setPremiumCount] = useState(0);
   const [commissions, setCommissions] = useState(0);
@@ -1240,80 +1242,80 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   }
 
   const panelReferees = activePanel === "premium" ? referees.filter((referee) => referee.isPremium) : referees;
-  const panelTitle = activePanel === "premium" ? "Premium Referrals" : "Your Referrals";
+  const panelTitle = activePanel === "premium" ? t("Premium Referrals") : t("Your Referrals");
 
   return (
-    <section className="referral-circle-panel" aria-label="Referral tracking">
+    <section className="referral-circle-panel" aria-label={t("Referral tracking")}>
       <div className="section-heading">
-        <div><span className="eyebrow">REFERRAL NETWORK</span><h2>Invite &amp; Earn</h2></div>
+        <div><span className="eyebrow">{t("REFERRAL NETWORK")}</span><h2>{t("Invite & Earn")}</h2></div>
         <button
           type="button"
           className="referral-privacy-toggle"
           onClick={() => setIsReferralDataHidden((hidden) => !hidden)}
-          aria-label={isReferralDataHidden ? "Show referral metrics" : "Hide referral metrics"}
+          aria-label={isReferralDataHidden ? t("Show referral metrics") : t("Hide referral metrics")}
           aria-pressed={isReferralDataHidden}
         >
           {isReferralDataHidden ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
       <div className="referral-circle-stage">
-      <div className="referral-circle" role="group" aria-label="Referral statistics">
+      <div className="referral-circle" role="group" aria-label={t("Referral statistics")}>
         <button type="button" className="referral-segment referral-segment-tl" onClick={() => setActivePanel("referrals")}>
           <UserRound size={15} />
           <strong>{isReferralDataHidden ? "••••" : (refereeCount ?? "—")}</strong>
-          <span>Referrals</span>
+          <span>{t("Referrals")}</span>
         </button>
         <button type="button" className="referral-segment referral-segment-tr" onClick={() => setActivePanel("premium")}>
           <Crown size={15} />
           <strong>{isReferralDataHidden ? "••••" : (refereeCount === null ? "—" : premiumCount)}</strong>
-          <span>Premium</span>
+          <span>{t("Premium")}</span>
         </button>
         <div className="referral-segment referral-segment-mid">
           <WalletIcon size={15} />
           <strong>{isReferralDataHidden ? "••••" : (refereeCount === null ? "—" : `${commissions.toFixed(2)} RTR`)}</strong>
-          <span>Commissions</span>
+          <span>{t("Commissions")}</span>
         </div>
         <div className="referral-segment referral-segment-bottom">
           <Sparkles size={15} />
           <span className="referral-code-chip">{referralCode ?? "…"}</span>
-          <span>Invite &amp; earn</span>
+          <span>{t("Invite & earn")}</span>
         </div>
       </div>
       <button type="button" className="referral-link-button" onClick={() => { setLinkMessage(null); setActivePanel("link"); }}>
         <KeyRound size={15} />
-        <span>Enter Invite Code</span>
+        <span>{t("Enter Invite Code")}</span>
       </button>
       </div>
       <button type="button" className="referral-promo-card" onClick={() => setShowProtocol(true)}>
-        <span className="eyebrow">BASE NETWORK ECOSYSTEM</span>
-        <strong>RTR Network Ecosystem Protocol &amp; Node Incentives</strong>
-        <span className="referral-promo-cta">View protocol specification <ChevronRight size={14} /></span>
+        <span className="eyebrow">{t("BASE NETWORK ECOSYSTEM")}</span>
+        <strong>{t("RTR Network Ecosystem Protocol & Node Incentives")}</strong>
+        <span className="referral-promo-cta">{t("View protocol specification")} <ChevronRight size={14} /></span>
       </button>
       {activePanel !== null && (
-        <div className="referral-panel" role="dialog" aria-modal="true" aria-label={activePanel === "link" ? "Link referrer" : panelTitle}>
+        <div className="referral-panel" role="dialog" aria-modal="true" aria-label={activePanel === "link" ? t("Link referrer") : panelTitle}>
           <header className="referral-panel-header">
-            <button className="settings-back referral-panel-back" type="button" onClick={closeReferralPanel} aria-label="Go back" disabled={linkBusy}>
+            <button className="settings-back referral-panel-back" type="button" onClick={closeReferralPanel} aria-label={t("Go back")} disabled={linkBusy}>
               <ChevronRight size={22} />
             </button>
-            <h2>{activePanel === "link" ? "Link Referrer" : panelTitle}</h2>
+            <h2>{activePanel === "link" ? t("Link Referrer") : panelTitle}</h2>
             <span className="referral-panel-spacer" />
           </header>
           <div className="referral-panel-body">
             {activePanel === "link" ? (
               <form className="referral-link-form" onSubmit={linkReferrer}>
-                <input className="referral-link-input" type="text" value={linkCode} onChange={(event) => setLinkCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" placeholder="Enter invite code (e.g. RTR-1A2B3C4D)" required />
+                <input className="referral-link-input" type="text" value={linkCode} onChange={(event) => setLinkCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" placeholder={t("Enter invite code (e.g. RTR-1A2B3C4D)")} required />
                 <button className="referral-link-submit" type="submit" disabled={linkBusy || !linkCode.trim()}>
-                  {linkBusy ? "LINKING..." : "LINK ACCOUNT"}
+                  {linkBusy ? t("LINKING...") : t("LINK ACCOUNT")}
                 </button>
               </form>
             ) : panelReferees.length === 0 ? (
-              <p className="referral-panel-empty">No referrals yet. Share your code {referralCode ? <strong>{referralCode}</strong> : ""} to start earning.</p>
+              <p className="referral-panel-empty">{t("No referrals yet. Share your code")} {referralCode ? <strong>{referralCode}</strong> : ""} {t("to start earning.")}</p>
             ) : (
               <ul className="referral-list">
                 {panelReferees.map((referee) => (
                   <li key={referee.id}>
                     <span>{referee.label}</span>
-                    <em className={referee.isPremium ? "referral-premium" : ""}>{referee.isPremium ? "Premium" : "Member"}</em>
+                    <em className={referee.isPremium ? "referral-premium" : ""}>{referee.isPremium ? t("Premium") : t("Member")}</em>
                   </li>
                 ))}
               </ul>
@@ -1383,6 +1385,7 @@ function ReferralCircle({ userId, onCommissionsChange }: { userId: string; onCom
   );
 }
 function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfileLoading, onOpenDeposit }: { market: MarketAsset[]; activeWalletAddress: Address | null; solanaAddress: string | null; walletProfileLoading: boolean; onOpenDeposit: () => void }) {
+  const { t } = useTranslation();
   const [isPrivate, setIsPrivate] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
@@ -1473,12 +1476,12 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
       <div className="bg-[#11192e] border border-blue-900/30 rounded-2xl p-5 shadow-xl relative overflow-hidden w-full mx-0">
         <div className="flex items-center w-full mb-3 text-xs font-bold tracking-wide">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-slate-400 uppercase text-[11px] whitespace-nowrap">EST. TOTAL VALUE</span>
+            <span className="text-slate-400 uppercase text-[11px] whitespace-nowrap">{t("EST. TOTAL VALUE")}</span>
             <button 
               type="button" 
               onClick={() => setIsPrivate(!isPrivate)} 
               className="text-slate-400 hover:text-white transition-colors p-0.5 flex items-center justify-center"
-              aria-label={isPrivate ? "Show balance" : "Hide balance"}
+              aria-label={isPrivate ? t("Show balance") : t("Hide balance")}
             >
               {isPrivate ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
@@ -1488,7 +1491,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
             onClick={() => handleAction(() => setShowActivityLedger(true))}
             className="text-blue-400 hover:text-blue-300 transition-colors text-[11px] text-right font-bold whitespace-nowrap shrink-0 block"
           >
-            Transaction History ›
+            {t("Transaction History")} ›
           </button>
         </div>
 
@@ -1501,13 +1504,13 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
 
         <div className="mt-5 pt-3 border-t border-slate-800/40 text-[11px] text-slate-400 font-mono space-y-2 w-full">
           <div className="flex justify-between items-center gap-3">
-            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">Node Wallet · EVM</span>
+            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">{t("Node Wallet · EVM")}</span>
             {portfolioAddress ? (
               <span className="flex items-center gap-2 min-w-0">
                 <span className="tracking-wider text-xs text-slate-400 truncate">{`${portfolioAddress.slice(0, 6)}...${portfolioAddress.slice(-4)}`}</span>
                 <button
                   type="button"
-                  aria-label="Copy EVM wallet address"
+                  aria-label={t("Copy EVM wallet address")}
                   onClick={() => void copyWalletAddress("evm", portfolioAddress)}
                   className="shrink-0 text-blue-400 hover:text-blue-300 transition-colors"
                 >
@@ -1516,18 +1519,18 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
               </span>
             ) : (
               <span className={`tracking-wider text-xs ${walletProfileLoading ? "text-blue-400 animate-pulse" : "text-slate-600"}`}>
-                {walletProfileLoading ? "Loading..." : "No Wallet Linked"}
+                {walletProfileLoading ? t("Loading...") : t("No Wallet Linked")}
               </span>
             )}
           </div>
           <div className="flex justify-between items-center gap-3">
-            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">Node Wallet · Solana</span>
+            <span className="text-slate-500 font-sans font-semibold uppercase tracking-wider text-[10px]">{t("Node Wallet · Solana")}</span>
             {solanaAddress ? (
               <span className="flex items-center gap-2 min-w-0">
                 <span className="tracking-wider text-xs text-slate-400 truncate">{`${solanaAddress.slice(0, 4)}...${solanaAddress.slice(-4)}`}</span>
                 <button
                   type="button"
-                  aria-label="Copy Solana wallet address"
+                  aria-label={t("Copy Solana wallet address")}
                   onClick={() => void copyWalletAddress("solana", solanaAddress)}
                   className="shrink-0 text-blue-400 hover:text-blue-300 transition-colors"
                 >
@@ -1535,14 +1538,14 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
                 </button>
               </span>
             ) : solanaAccountAddress ? (
-              <span className="tracking-wider text-xs text-blue-400 animate-pulse">Syncing…</span>
+              <span className="tracking-wider text-xs text-blue-400 animate-pulse">{t("Syncing…")}</span>
             ) : (
               <button
                 type="button"
                 onClick={() => void open({ view: "Connect", namespace: "solana" })}
                 className="tracking-wider text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors"
               >
-                Activate Solana →
+                {t("Activate Solana")} →
               </button>
             )}
           </div>
@@ -1553,7 +1556,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
           >
             <span className="flex items-center gap-1.5">
               <ShieldCheck size={13} aria-hidden="true" />
-              Non-Custodial Wallet &amp; Custody Disclosure
+              {t("Non-Custodial Wallet & Custody Disclosure")}
             </span>
             <span aria-hidden="true">→</span>
           </button>
@@ -1580,7 +1583,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
             <ArrowDown size={24} className="stroke-[2.5]" />
           </div>
           <span className="text-xs font-bold text-slate-300 mt-2.5 tracking-wide group-hover:text-white transition-colors">
-            Deposit
+            {t("Deposit")}
           </span>
         </button>
 
@@ -1593,7 +1596,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
             <RefreshCw size={22} className="stroke-[2.5]" />
           </div>
           <span className="text-xs font-bold text-slate-300 mt-2.5 tracking-wide group-hover:text-white transition-colors">
-            Convert
+            {t("Convert")}
           </span>
         </button>
 
@@ -1606,7 +1609,7 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
             <ArrowUp size={24} className="stroke-[2.5]" />
           </div>
           <span className="text-xs font-bold text-slate-300 mt-2.5 tracking-wide group-hover:text-white transition-colors">
-            Send Crypto
+            {t("Send Crypto")}
           </span>
         </button>
 
@@ -1616,17 +1619,17 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
           ZONE 3: PRODUCTION LIVE MULTI-ASSET BLOCKCHAIN LEDGER DIRECTORY
           ========================================================================= */}
       <div className="portfolio-section-heading pt-2 w-full">
-        <h3 className="text-xs font-bold tracking-widest text-slate-500 uppercase">Assets Ledger</h3>
+        <h3 className="text-xs font-bold tracking-widest text-slate-500 uppercase">{t("Assets Ledger")}</h3>
       </div>
       
       <div className="portfolio-holdings flex flex-col gap-2.5 w-full">
         {assetsLoading ? (
           <div className="text-center py-8 text-slate-400" role="status">
-            Scanning wallet assets...
+            {t("Scanning wallet assets...")}
           </div>
         ) : assets.length === 0 ? (
           <div className="text-center py-8 text-slate-500 text-sm">
-            No assets found in your wallet
+            {t("No assets found in your wallet")}
           </div>
         ) : (
           assets.map((asset) => (
@@ -1670,13 +1673,13 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
               <div className="w-16 h-16 rounded-full bg-red-500/20 flex items-center justify-center mx-auto mb-4">
                 <X size={32} className="text-red-400" />
               </div>
-              <h3 className="text-lg font-bold text-white mb-2">Wallet Not Linked</h3>
-              <p className="text-slate-400 text-sm mb-6">Link a wallet to your profile to continue.</p>
+              <h3 className="text-lg font-bold text-white mb-2">{t("Wallet Not Linked")}</h3>
+              <p className="text-slate-400 text-sm mb-6">{t("Link a wallet to your profile to continue.")}</p>
               <button
                 onClick={() => setShowWalletError(false)}
                 className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-colors"
               >
-                Close
+                {t("Close")}
               </button>
             </div>
           </div>
@@ -1687,10 +1690,12 @@ function PortfolioView({ market, activeWalletAddress, solanaAddress, walletProfi
   );
 }
 function SplashGate({ exiting }: { exiting: boolean }) {
-  return <main className={`app-shell auth-loading${exiting ? " splash-exiting" : ""}`} aria-label="Loading RTR Network"><img className="splash-logo" src="/logo.png" alt="RTR Network shield" /></main>;
+  const { t } = useTranslation();
+  return <main className={`app-shell auth-loading${exiting ? " splash-exiting" : ""}`} aria-label={t("Loading RTR Network")}><img className="splash-logo" src="/logo.png" alt="RTR Network shield" /></main>;
 }
 
 function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivationPending }: { onPurchase: (tier: (typeof tiers)[number], paymentPin: string) => Promise<void>; requirePaymentPin: (action: (paymentPin: string) => Promise<void>) => Promise<void>; activations: Activation[]; isFreeActivationPending: boolean }) {
+  const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
   const [showHardwareSpec, setShowHardwareSpec] = useState(false);
   const hardwareHistoryPushed = useRef(false);
@@ -1738,8 +1743,8 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
   return (
     <div className="upgrades-view">
       <div className="page-intro">
-        <span className="eyebrow">PROTOCOL STORE</span>
-        <h2>Choose your node tier</h2>
+        <span className="eyebrow">{t("PROTOCOL STORE")}</span>
+        <h2>{t("Choose your node tier")}</h2>
         <p>Every paid tier runs for a fixed 30-day cycle and streams allocation directly from the deployment treasury.</p>
       </div>
       <button
@@ -1747,10 +1752,10 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
         className="upgrades-info-card"
         onClick={() => setShowHardwareSpec(true)}
       >
-        <span className="eyebrow">ECOSYSTEM FRAMEWORK</span>
-        <strong>Ecosystem Infrastructure Framework &amp; Calculation Protocol</strong>
+        <span className="eyebrow">{t("ECOSYSTEM FRAMEWORK")}</span>
+        <strong>{t("Ecosystem Infrastructure Framework & Calculation Protocol")}</strong>
         <span className="upgrades-info-subtitle">Review the technical specifications, compliance standards, and server-side Cloud-RPC cryptographic auditing parameters governing our 10 tier network computation licenses. Click to view full protocol documentation.</span>
-        <span className="referral-promo-cta">View protocol documentation <ChevronRight size={14} /></span>
+        <span className="referral-promo-cta">{t("View protocol documentation")} <ChevronRight size={14} /></span>
       </button>
       <div className="tier-list">
         {tiers.map((tier, index) => {
@@ -1764,7 +1769,7 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
             <article className={index === 3 ? "tier-card featured" : "tier-card"} key={tier[0]}>
               <div className="tier-top">
                 <span className="tier-number">0{index + 1}</span>
-                {index === 3 && <span className="featured-label">POPULAR</span>}
+                {index === 3 && <span className="featured-label">{t("POPULAR")}</span>}
               </div>
               <h3>{tier[0]}</h3>
               <div className="tier-price">{tier[1] === "Free" ? "Free" : `$${tier[1]}`}<small>{tier[1] === "Free" ? "" : " USDC"}</small></div>
@@ -1778,7 +1783,7 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
                 disabled={freeButtonDisabled}
                 onClick={() => void requirePaymentPin((paymentPin) => onPurchase(tier, paymentPin))}
               >
-                {buttonLabel}
+                {t(buttonLabel)}
                 {!(isFreeTier && isFreeNodeActive) && <ArrowUpRight size={16} />}
               </button>
             </article>
@@ -2314,16 +2319,16 @@ function AuthOverlay() {
     <main className="app-shell auth-shell">
       <div className="auth-panel">
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
-        <span className="eyebrow">ACCOUNT RECOVERY</span>
-        <h1>Enter your recovery code</h1>
-        <p>Enter the code sent to {email}, then choose a new 6-digit PIN.</p>
+        <span className="eyebrow">{t("ACCOUNT RECOVERY")}</span>
+        <h1>{t("Enter your recovery code")}</h1>
+        <p>{t("Enter the code sent to")} {email}, {t("then choose a new 6-digit PIN.")}</p>
         <form autoComplete="off" onSubmit={submitRecoveryVerification}>
-          <label>6-digit recovery code<input type="text" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="one-time-code" value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
-          <label>New 6-digit PIN<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={recoveryPassword} onChange={(event) => setRecoveryPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+          <label>{t("6-digit recovery code")}<input type="text" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="one-time-code" value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+          <label>{t("New 6-digit PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={recoveryPassword} onChange={(event) => setRecoveryPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
           {message && <div className="auth-message" role="alert">{message}</div>}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || recoveryCode.length !== 6 || recoveryPassword.length !== 6}>{busy ? "Verifying recovery code..." : "Reset PIN"}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || recoveryCode.length !== 6 || recoveryPassword.length !== 6}>{busy ? t("Verifying recovery code...") : t("Reset PIN")}</button>
         </form>
-        <button type="button" className="auth-switch" disabled={busy} onClick={() => { setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); }}>Back</button>
+        <button type="button" className="auth-switch" disabled={busy} onClick={() => { setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); }}>{t("Back")}</button>
       </div>
     </main>
   );
@@ -2332,11 +2337,11 @@ function AuthOverlay() {
     <main className="app-shell auth-shell">
       <div className="auth-panel otp-panel">
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
-        <span className="eyebrow">REGISTRATION ACTIVATION</span>
-        <h1>Verify Your Account</h1>
-        <p>Enter the 6-digit verification code sent to {email}.</p>
+        <span className="eyebrow">{t("REGISTRATION ACTIVATION")}</span>
+        <h1>{t("Verify Your Account")}</h1>
+        <p>{t("Enter the 6-digit verification code sent to")} {email}.</p>
         <form onSubmit={verifySignupCode}>
-          <label className="otp-label">Security token
+          <label className="otp-label">{t("Security token")}
             <input className="otp-input" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]*" value={enteredToken} onChange={(event) => setEnteredToken(event.target.value.replace(/\D/g, "").slice(0, 6))} required autoComplete="one-time-code" />
           </label>
           {message && <div className="auth-message" role="alert">{message}</div>}
@@ -2346,29 +2351,29 @@ function AuthOverlay() {
             <div className="wallet-activation-icon">
               <Zap size={24} />
             </div>
-            <h3>Activate Your Secure Node Core</h3>
+            <h3>{t("Activate Your Secure Node Core")}</h3>
             <p>After verifying your account email code above, click below to initialize your permanent RTR Network Node Wallet to access your portfolio assets, transaction nodes, and exchange channels securely.</p>
             {!isConnected ? (
               <button type="button" className="wallet-activate-button" onClick={() => open()}>
-                Initialize & Connect Node Wallet Core
+                {t("Initialize & Connect Node Wallet Core")}
               </button>
             ) : (
               <div className="wallet-connected-state">
                 <div className="wallet-connected-icon">
                   <CheckCircle2 size={20} />
                 </div>
-                <span>Wallet Connected Ready</span>
+                <span>{t("Wallet Connected Ready")}</span>
               </div>
             )}
           </div>
           
           <button className="primary-button auth-submit" disabled={busy || !canActivateSignup}>
-            {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>Authenticating token...</> : "Activate Node & Enter Dashboard"}
+            {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Authenticating token...")}</> : t("Activate Node & Enter Dashboard")}
           </button>
         </form>
-        <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? `Resend code in 00:${String(resendSeconds).padStart(2, "0")}` : "You can request a new code."}</p>
-        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0} onClick={() => void resendSignupCode()}>Resend Code</button>
-        <button type="button" className="auth-switch" onClick={() => { setSignupVerification(false); setMode("login"); setMessage(null); router.push("/login"); }}>Back to Login</button>
+        <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
+        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0} onClick={() => void resendSignupCode()}>{t("Resend Code")}</button>
+        <button type="button" className="auth-switch" onClick={() => { setSignupVerification(false); setMode("login"); setMessage(null); router.push("/login"); }}>{t("Back to Login")}</button>
       </div>
     </main>
   );
@@ -2379,25 +2384,25 @@ function AuthOverlay() {
         <div className="auth-identity login-auth-identity">
           <img className="auth-logo" src="/logo.png" alt="RTR Network shield" />
           <strong>{profilePreview?.full_name?.trim() || "RTR Network member"}</strong>
-          <span className="auth-identity-subtitle">Secure node access</span>
-          <span className="eyebrow">SECURE NODE PLATFORM</span>
-          <h1>Welcome back</h1>
+          <span className="auth-identity-subtitle">{t("Secure node access")}</span>
+          <span className="eyebrow">{t("SECURE NODE PLATFORM")}</span>
+          <h1>{t("Welcome back")}</h1>
           <p>Enter your 6-digit PIN to access your persistent node dashboard.</p>
         </div>
         <form ref={loginForm} autoComplete="off" style={{ width: "100%" }} onSubmit={(event) => { event.preventDefault(); void submitLogin(pinState); }}>
-          <div className="login-method-toggle" role="group" aria-label="Sign-in method">
-            <button type="button" className={loginMethod === "email" ? "active" : ""} aria-pressed={loginMethod === "email"} onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); setProfilePreview(null); }}>Email</button>
-            <button type="button" className={loginMethod === "phone" ? "active" : ""} aria-pressed={loginMethod === "phone"} onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); setProfilePreview(null); }}>Phone / Account</button>
+          <div className="login-method-toggle" role="group" aria-label={t("Sign-in method")}>
+            <button type="button" className={loginMethod === "email" ? "active" : ""} aria-pressed={loginMethod === "email"} onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); setProfilePreview(null); }}>{t("Email")}</button>
+            <button type="button" className={loginMethod === "phone" ? "active" : ""} aria-pressed={loginMethod === "phone"} onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); setProfilePreview(null); }}>{t("Phone / Account")}</button>
           </div>
           {loginMethod === "email" ? (
             <>
-              <label>User email
+              <label>{t("User email")}
                 <div className="email-input-wrap">
-                  <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => { setEmail(event.target.value); setProfilePreview(null); }} onBlur={() => saveStoredEmail(email)} required autoComplete="username" aria-label="User email address" />
-                  <button type="button" className="email-visibility" onClick={() => setEmailVisible((visible) => !visible)} aria-label={emailVisible ? "Hide email address" : "Show email address"}>{emailVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+                  <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => { setEmail(event.target.value); setProfilePreview(null); }} onBlur={() => saveStoredEmail(email)} required autoComplete="username" aria-label={t("User email address")} />
+                  <button type="button" className="email-visibility" onClick={() => setEmailVisible((visible) => !visible)} aria-label={emailVisible ? t("Hide email address") : t("Show email address")}>{emailVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
                 </div>
               </label>
-              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); }}>Login with Phone / RTR Account Number</button>
+              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); }}>{t("Login with Phone / RTR Account Number")}</button>
             </>
           ) : (
             <>
@@ -2408,7 +2413,7 @@ function AuthOverlay() {
                 phone={loginPhone}
                 onPhoneChange={setLoginPhone}
               />
-              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); }}>Login with Email</button>
+              <button type="button" className="login-method-link" onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); }}>{t("Login with Email")}</button>
             </>
           )}
           <label>{t("6-digit PIN")}
@@ -2421,10 +2426,10 @@ function AuthOverlay() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
                 <span className="login-lockout-heading">
                   <LockKeyhole size={15} aria-hidden="true" />
-                  Too many incorrect PIN attempts
+                  {t("Too many incorrect PIN attempts")}
                 </span>
                 <span className="login-lockout-countdown">
-                  Try again in {String(Math.floor(lockoutSecondsLeft / 60)).padStart(2, "0")}:{String(lockoutSecondsLeft % 60).padStart(2, "0")}
+                  {t("Try again in")} {String(Math.floor(lockoutSecondsLeft / 60)).padStart(2, "0")}:{String(lockoutSecondsLeft % 60).padStart(2, "0")}
                 </span>
               </div>
               <p className="login-lockout-note">
@@ -2437,14 +2442,14 @@ function AuthOverlay() {
           <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
-              <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
+              <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>{t("Encrypted node")}<br />{t("session")}</span>
             </span>
-            <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
+            <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>{t("Protected by")}<br />Cloudflare</span>
           </div>
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0 || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7)}>{busy ? t("Verifying secure PIN...") : t("Log in")}</button>
         </form>
-        <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>Forgot your PIN?</button>
-        <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>Need an account? Sign up</button>
+        <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>{t("Forgot your PIN?")}</button>
+        <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>{t("Need an account? Sign up")}</button>
       </div>
     </main>
   );
@@ -2457,9 +2462,9 @@ function AuthOverlay() {
     <main className="app-shell auth-shell">
       <div className="auth-panel">
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
-        <span className="eyebrow">SECURE NODE PLATFORM</span>
+        <span className="eyebrow">{t("SECURE NODE PLATFORM")}</span>
         <h1>{t(isRecovery ? "Recover your account" : "Create your account")}</h1>
-        <p>{t(isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard.")}</p>
+        <p>{isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard."}</p>
         <form autoComplete="off" onSubmit={submit}>
           {isSignup && <label>{t("Full name")}<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
           <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => saveStoredEmail(email)} required autoComplete="email" /></label>
@@ -2469,7 +2474,7 @@ function AuthOverlay() {
             onCountryCodeChange={setSignupCountryCode}
             phone={signupPhone}
             onPhoneChange={setSignupPhone}
-            helperNote={t("Your phone number is also your unique RTR Account Number for instant transfers.")}
+            helperNote="Your phone number is also your unique RTR Account Number for instant transfers."
           />}
           {isSignup && (
             <button className="preferred-language-card" type="button" onClick={() => setLanguagePickerOpen(true)}>
@@ -2484,16 +2489,16 @@ function AuthOverlay() {
           <label className="date-field">{t("Date of birth")}
             <div className="date-input-wrap">
               <input type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} required />
-              <button type="button" className="info-button" aria-label="Why we need your date of birth" aria-expanded={showDobInfo} onClick={() => setShowDobInfo(!showDobInfo)}><Info size={15} /></button>
-              {showDobInfo && <div className="dob-tooltip" role="tooltip"><strong>Why we need your date of birth:</strong><span>Account recovery: verify your identity if you lose access.</span><span>Anti-hack protection: this helps prevent fraudulent reset requests.</span><span>Security lock: this information cannot be changed after registration.</span></div>}
+              <button type="button" className="info-button" aria-label={t("Why we need your date of birth")} aria-expanded={showDobInfo} onClick={() => setShowDobInfo(!showDobInfo)}><Info size={15} /></button>
+              {showDobInfo && <div className="dob-tooltip" role="tooltip"><strong>{t("Why we need your date of birth")}:</strong><span>Account recovery: verify your identity if you lose access.</span><span>Anti-hack protection: this helps prevent fraudulent reset requests.</span><span>Security lock: this information cannot be changed after registration.</span></div>}
             </div>
           </label>
           {isSignup && <>
             <label>{t("Create 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={pinState} onChange={(event) => setPinState(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             <label>{t("Confirm 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
-            {confirmPin && !pinsMatch && <div className="pin-error" role="alert">PINs must match and contain exactly 6 digits.</div>}
-            <label>Referral Code (Optional)<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
-            {referralLocked && <div className="referral-locked-note">Referral applied from your invite link.</div>}
+            {confirmPin && !pinsMatch && <div className="pin-error" role="alert">{t("PINs must match and contain exactly 6 digits.")}</div>}
+            <label>{t("Referral Code (Optional)")}<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
+            {referralLocked && <div className="referral-locked-note">{t("Referral applied from your invite link.")}</div>}
             {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render", appearance: "execute" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
@@ -2531,6 +2536,7 @@ function AuthOverlay() {
 }
 
 function MarketView({ market }: { market: MarketAsset[] }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<MarketAsset | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2919,18 +2925,18 @@ function MarketView({ market }: { market: MarketAsset[] }) {
   ].filter((stat) => stat.value !== null || selectedQuoteLoading) : [];
 
   return <div className="market-view">
-    <div className="page-intro"><span className="eyebrow">BASE ECOSYSTEM</span><h2>Market monitor</h2><p>Live spot prices and real-time movement across the RTR ecosystem.</p></div>
-    <label className="market-search"><Search size={17} aria-hidden="true" /><span className="sr-only">Search market assets</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by symbol or name" /></label>
-    <div className="w-full bg-[#0d1527]/60 border border-slate-800/80 rounded-2xl overflow-hidden shadow-xl mt-4" aria-label="Base ecosystem market monitor">
+    <div className="page-intro"><span className="eyebrow">{t("BASE ECOSYSTEM")}</span><h2>{t("Market monitor")}</h2><p>Live spot prices and real-time movement across the RTR ecosystem.</p></div>
+    <label className="market-search"><Search size={17} aria-hidden="true" /><span className="sr-only">{t("Search market assets")}</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Search by symbol or name")} /></label>
+    <div className="w-full bg-[#0d1527]/60 border border-slate-800/80 rounded-2xl overflow-hidden shadow-xl mt-4" aria-label={t("Base ecosystem market monitor")}>
       <div className="gap-2 px-5 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800/80 bg-[#0d1527]" style={marketGridStyle}>
-        <div className="text-left"># TREND</div>
-        <div className="text-left">ASSET</div>
-        <div className="text-right">SPOT PRICE</div>
-        <div className="text-right">LIVE CHANGE</div>
+        <div className="text-left">{t("# TREND")}</div>
+        <div className="text-left">{t("ASSET")}</div>
+        <div className="text-right">{t("SPOT PRICE")}</div>
+        <div className="text-right">{t("LIVE CHANGE")}</div>
       </div>
       <div className="divide-y divide-slate-800/40 max-h-[500px] overflow-y-auto custom-scrollbar">
         {loading ? (
-          <div className="px-5 py-8 text-center text-sm text-slate-400">Loading assets...</div>
+          <div className="px-5 py-8 text-center text-sm text-slate-400">{t("Loading assets...")}</div>
         ) : (
           <>
             {sortedTokens.map((asset, index) => {
@@ -2958,12 +2964,12 @@ function MarketView({ market }: { market: MarketAsset[] }) {
                     <span className="font-bold text-slate-500 font-mono">{index + 1}</span>
                     {hasChange && (
                       (asset.change ?? 0) >= 0
-                        ? <TrendingUp size={14} className="shrink-0 text-emerald-400" aria-label="Trending up" />
-                        : <ArrowDown size={14} className="shrink-0 text-rose-400" aria-label="Trending down" />
+                        ? <TrendingUp size={14} className="shrink-0 text-emerald-400" aria-label={t("Trending up")} />
+                        : <ArrowDown size={14} className="shrink-0 text-rose-400" aria-label={t("Trending down")} />
                     )}
                     {isRTR && (
                       <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded-[4px] text-[9px] font-extrabold uppercase tracking-wide">
-                        Featured
+                        {t("Featured")}
                       </span>
                     )}
                   </div>
@@ -2995,7 +3001,7 @@ function MarketView({ market }: { market: MarketAsset[] }) {
               );
             })}
             {visibleCount < allTokens.length && !searchResults && (
-              <button className="load-more-button w-full" onClick={loadMore}>Load More Assets</button>
+              <button className="load-more-button w-full" onClick={loadMore}>{t("Load More Assets")}</button>
             )}
           </>
         )}
@@ -3016,18 +3022,18 @@ function MarketView({ market }: { market: MarketAsset[] }) {
                 type="button"
                 className="rounded-xl border border-slate-700 p-2 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
                 onClick={closeAssetDrawer}
-                aria-label="Back to market list"
+                aria-label={t("Back to market list")}
               >
                 <ArrowLeft size={20} />
               </button>
               <MarketTokenLogo asset={activeSelectedAsset} large />
               <div className="min-w-0">
-                <span className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">Base asset</span>
+                <span className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">{t("Base asset")}</span>
                 <h2 className="truncate text-xl font-bold text-white sm:text-2xl">{activeSelectedAsset.name}</h2>
                 <span className="font-mono text-sm font-semibold text-slate-400">{activeSelectedAsset.symbol}</span>
               </div>
             </div>
-            <button type="button" className="rounded-xl border border-slate-700 p-2 text-slate-300 hover:bg-slate-800" onClick={closeAssetDrawer} aria-label="Close asset details">
+            <button type="button" className="rounded-xl border border-slate-700 p-2 text-slate-300 hover:bg-slate-800" onClick={closeAssetDrawer} aria-label={t("Close asset details")}>
               <X size={20} />
             </button>
           </div>
@@ -3051,7 +3057,7 @@ function MarketView({ market }: { market: MarketAsset[] }) {
             <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {selectedStats.map((stat) => (
                 <div key={stat.label} className="rounded-2xl border border-slate-800 bg-[#101a2d] p-4">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{stat.label}</span>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t(stat.label)}</span>
                   <strong className="mt-2 block font-mono text-lg text-white">
                     {stat.value ?? "Data loading..."}
                   </strong>
@@ -3061,13 +3067,13 @@ function MarketView({ market }: { market: MarketAsset[] }) {
           )}
           <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-2xl border border-slate-800 bg-[#101a2d] p-4">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Circulating Supply</span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("Circulating Supply")}</span>
               <strong className="mt-2 block font-mono text-lg text-white">
                 {formatSupply(circulatingSupply) ?? supplyFallbackLabel}
               </strong>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-[#101a2d] p-4">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Total Supply</span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("Total Supply")}</span>
               <strong className="mt-2 block font-mono text-lg text-white">
                 {formatSupply(totalSupply) ?? supplyFallbackLabel}
               </strong>
@@ -3075,8 +3081,8 @@ function MarketView({ market }: { market: MarketAsset[] }) {
           </div>
 
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-200"><BarChart3 size={16} className="text-blue-300" /> Price performance</div>
-            <div className="flex gap-1 rounded-xl border border-slate-800 bg-[#101a2d] p-1" aria-label="Chart timeframe">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-200"><BarChart3 size={16} className="text-blue-300" /> {t("Price performance")}</div>
+            <div className="flex gap-1 rounded-xl border border-slate-800 bg-[#101a2d] p-1" aria-label={t("Chart timeframe")}>
               {(["1h", "24h", "7d", "30d", "1y"] as const).map((period) => (
                 <button
                   key={period}
@@ -3170,7 +3176,7 @@ function MarketView({ market }: { market: MarketAsset[] }) {
   </div>;
 }
 
-function PlaceholderView({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) { return <div className="placeholder-view"><div className="placeholder-icon">{icon}</div><span className="eyebrow">COMING ONLINE</span><h2>{title}</h2><p>{text}</p><button className="primary-button">View protocol status <ArrowUpRight size={16} /></button></div>; }
+function PlaceholderView({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) { const { t } = useTranslation(); return <div className="placeholder-view"><div className="placeholder-icon">{icon}</div><span className="eyebrow">{t("COMING ONLINE")}</span><h2>{title}</h2><p>{text}</p><button className="primary-button">{t("View protocol status")} <ArrowUpRight size={16} /></button></div>; }
 
 function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
   const { t } = useTranslation();

@@ -60,9 +60,9 @@ export default function PaymentPinModal({
           {t(isVerify ? "Confirm Payment PIN" : isChange ? "Change Payment PIN" : "Create 6-Digit Payment PIN")}
         </h2>
         <p>
-          {t(isVerify
+          {isVerify
             ? "Verify your Payment PIN to continue with this transaction."
-            : "This separate PIN protects transfers, withdrawals, and other financial actions.")}
+            : "This separate PIN protects transfers, withdrawals, and other financial actions."}
         </p>
         <form
           onSubmit={(event) => {

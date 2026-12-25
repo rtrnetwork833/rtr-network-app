@@ -36,12 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-full flex flex-col">
         <div id="app-root">
-          <div id="google_translate_element" className="google-translate-hidden" />
           <Providers>{children}</Providers>
-          <Script id="google-translate-init">
-            {`window.googleTranslateElementInit = function() { new window.google.translate.TranslateElement({ pageLanguage: 'en', autoDisplay: false }, 'google_translate_element'); window.dispatchEvent(new Event('rtr-google-translate-ready')); };`}
-          </Script>
-          <Script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" strategy="afterInteractive" />
           <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" />
         </div>
       </body>

@@ -622,13 +622,13 @@ export default function AccountSettings({
               <ShieldCheck size={20} />
               <div>
                 <strong>{t("Authenticator app (TOTP)")}</strong>
-                <span>{activeTotpFactor ? "Enabled" : "Not enabled"}</span>
+                <span>{activeTotpFactor ? t("Enabled") : t("Not enabled")}</span>
               </div>
             </div>
-            {mfaLoading ? <p className="settings-muted">Checking your 2FA status...</p> : null}
+            {mfaLoading ? <p className="settings-muted">{t("Checking your 2FA status...")}</p> : null}
             {!activeTotpFactor && !totpFactorId && (
               <button className="settings-primary-button" type="button" disabled={busy || mfaLoading} onClick={() => void enrollTotp()}>
-                Set up authenticator app
+                {t("Set up authenticator app")}
               </button>
             )}
             {totpFactorId && totpQrCode && (
@@ -648,13 +648,13 @@ export default function AccountSettings({
                       onClick={() => void copyTotpSecret()}
                     >
                       <Copy size={15} />
-                      {copiedTotpSecret ? "Copied" : "Copy"}
+                      {copiedTotpSecret ? t("Copied") : t("Copy")}
                     </button>
                   </div>
                 )}
                 <form onSubmit={(event) => { event.preventDefault(); void verifyTotp(); }}>
                   <label>
-                    6-digit verification code
+                    {t("6-digit verification code")}
                     <input
                       type="text"
                       inputMode="numeric"
@@ -665,14 +665,14 @@ export default function AccountSettings({
                     />
                   </label>
                   <button className="settings-primary-button" type="submit" disabled={busy || totpCode.length !== 6}>
-                    {busy ? "Verifying..." : "Verify & Enable 2FA"}
+                    {busy ? t("Verifying...") : t("Verify & Enable 2FA")}
                   </button>
                 </form>
               </div>
             )}
             {activeTotpFactor && (
               <button className="settings-danger-button" type="button" disabled={busy} onClick={() => void disableTotp()}>
-                Disable authenticator app 2FA
+                {t("Disable authenticator app 2FA")}
               </button>
             )}
             <p className="settings-muted">Authenticator codes are verified by Supabase Auth. Keep your authenticator available when signing in from a new session.</p>
@@ -684,23 +684,23 @@ export default function AccountSettings({
             <div className="settings-security-status">
               <Fingerprint size={20} />
               <div>
-                <strong>Device biometrics</strong>
-                <span>{biometricEnabled ? "Enabled" : "Not enabled"}</span>
+                <strong>{t("Device biometrics")}</strong>
+                <span>{biometricEnabled ? t("Enabled") : t("Not enabled")}</span>
               </div>
             </div>
-            {mfaLoading ? <p className="settings-muted">Checking your device security status...</p> : null}
+            {mfaLoading ? <p className="settings-muted">{t("Checking your device security status...")}</p> : null}
             {biometricEnabled ? (
               <>
                 <button className="settings-primary-button" type="button" disabled={busy} onClick={() => void verifyBiometric()}>
-                  {busy ? "Waiting for device..." : "Verify with Fingerprint / Face ID"}
+                  {busy ? t("Waiting for device...") : t("Verify with Fingerprint / Face ID")}
                 </button>
                 <button className="settings-danger-button" type="button" disabled={busy} onClick={() => void removeBiometric()}>
-                  Remove this device
+                  {t("Remove this device")}
                 </button>
               </>
             ) : (
               <button className="settings-primary-button" type="button" disabled={busy || mfaLoading} onClick={() => void registerBiometric()}>
-                {busy ? "Waiting for device..." : "Register Fingerprint / Face ID"}
+                {busy ? t("Waiting for device...") : t("Register Fingerprint / Face ID")}
               </button>
             )}
             <p className="settings-muted">Biometrics confirm your identity on this device while you remain signed in. They do not replace your Supabase sign-in credentials.</p>
@@ -711,30 +711,30 @@ export default function AccountSettings({
           <div className="settings-detail-content">
             <p className="settings-muted">Verify your current credential, then set a new 6-digit sign-in PIN. This is separate from your Payment PIN.</p>
             <form className="settings-form" onSubmit={(event) => void changeSignInPassword(event)}>
-              <label>Current 6-digit sign-in PIN
+              <label>{t("Current 6-digit sign-in PIN")}
                 <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={6} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
-              <label>New 6-digit sign-in PIN
+              <label>{t("New 6-digit sign-in PIN")}
                 <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
-              <label>Confirm new sign-in PIN
+              <label>{t("Confirm new sign-in PIN")}
                 <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
               </label>
-              <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? "Updating..." : "Update sign-in PIN"}</button>
+              <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? t("Updating...") : t("Update sign-in PIN")}</button>
             </form>
           </div>
         );
       case "language":
         return (
           <div className="settings-detail-content">
-            <p className="settings-muted">Choose a preferred language for your account.</p>
+            <p className="settings-muted">{t("Choose a preferred language for your account.")}</p>
             <input
               className="settings-language-search"
               type="search"
               value={languageQuery}
               onChange={(event) => setLanguageQuery(event.target.value)}
-              placeholder="Search languages"
-              aria-label="Search languages"
+              placeholder={t("Search languages")}
+              aria-label={t("Search languages")}
             />
             <div className="settings-language-options">
               {filteredLanguages.length ? filteredLanguages.map((item) => (
@@ -742,7 +742,7 @@ export default function AccountSettings({
                   <span><strong>{getNativeLanguageName(item)}</strong><small>{item.englishName}</small></span>
                   {language === item.value && <Check size={16} />}
                 </button>
-              )) : <p className="settings-muted">No matching languages.</p>}
+              )) : <p className="settings-muted">{t("No matching languages.")}</p>}
             </div>
           </div>
         );
@@ -808,13 +808,13 @@ export default function AccountSettings({
               ))}
             </div>
             <form className="settings-form" onSubmit={(event) => void submitSupportTicket(event)}>
-              <label>Subject
+              <label>{t("Subject")}
                 <input maxLength={120} value={ticketSubject} onChange={(event) => setTicketSubject(event.target.value)} required />
               </label>
-              <label>Message
+              <label>{t("Message")}
                 <textarea maxLength={4000} rows={5} value={ticketMessage} onChange={(event) => setTicketMessage(event.target.value)} required />
               </label>
-              <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? "Submitting..." : "Submit support request"}</button>
+              <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? t("Submitting...") : t("Submit support request")}</button>
             </form>
             <p className="settings-muted">Requests are stored as open support tickets for follow-up.</p>
           </div>
@@ -868,12 +868,12 @@ export default function AccountSettings({
               {cameraUploadBusy ? <LoaderCircle className="animate-spin" size={15} /> : <Camera size={15} />}
             </span>
           </button>
-          <span className="eyebrow">ACCOUNT SECURITY</span>
+          <span className="eyebrow">{t("ACCOUNT SECURITY")}</span>
           <h1>{displayName}</h1>
           <p>{displayEmail}</p>
           {accountNumber && (
             <button className="settings-account-number" type="button" onClick={() => void copyAccountNumber()}>
-              <span>RTR Account Number · {accountNumber}</span>
+              <span>{t("RTR Account Number")} · {accountNumber}</span>
               {copiedAccount ? <Check size={15} /> : <Copy size={15} />}
             </button>
           )}
@@ -932,11 +932,11 @@ export default function AccountSettings({
         <div className="settings-photo-backdrop" role="presentation">
           <section className="settings-photo-sheet" role="dialog" aria-modal="true" aria-labelledby="photo-sheet-title">
             <div className="settings-photo-sheet-head">
-              <h2 id="photo-sheet-title">Profile picture</h2>
-              <button type="button" onClick={() => setPhotoSheetOpen(false)} aria-label="Close photo options"><X size={18} /></button>
+              <h2 id="photo-sheet-title">{t("Profile picture")}</h2>
+              <button type="button" onClick={() => setPhotoSheetOpen(false)} aria-label={t("Close photo options")}><X size={18} /></button>
             </div>
-            <button type="button" onClick={() => cameraInput.current?.click()}><Camera size={18} />Take Photo</button>
-            <button type="button" onClick={() => galleryInput.current?.click()}><UserRound size={18} />Choose from Gallery</button>
+            <button type="button" onClick={() => cameraInput.current?.click()}><Camera size={18} />{t("Take Photo")}</button>
+            <button type="button" onClick={() => galleryInput.current?.click()}><UserRound size={18} />{t("Choose from Gallery")}</button>
           </section>
         </div>
       )}

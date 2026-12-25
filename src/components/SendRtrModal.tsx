@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, CheckCircle2, LoaderCircle, ShieldCheck, Wallet } from "lucide-react";
 import { isAddress } from "viem";
 import { usePaymentPin } from "@/components/PaymentPinProvider";
+import { useTranslation } from "@/context/LanguageContext";
 
 type Recipient = {
   id: string;
@@ -48,6 +49,7 @@ export default function SendRtrModal({
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
   const lookupRequest = useRef(0);
   const { requirePaymentPin } = usePaymentPin();
+  const { t } = useTranslation();
 
   useEffect(() => {
     let active = true;
@@ -201,24 +203,24 @@ export default function SendRtrModal({
     <div className="send-rtr-screen">
       <section className="send-rtr-modal" role="dialog" aria-modal="true" aria-labelledby="send-rtr-title">
         <header className="send-rtr-header">
-          <button className="send-rtr-back" type="button" onClick={onClose} disabled={busy} aria-label="Back from Send RTR">
+          <button className="send-rtr-back" type="button" onClick={onClose} disabled={busy} aria-label={t("Back from Send RTR")}>
             <ArrowLeft size={19} />
           </button>
           <div className="send-rtr-title-group">
-            <span className="eyebrow">PEER-TO-PEER</span>
-            <h2 id="send-rtr-title">Send RTR</h2>
+            <span className="eyebrow">{t("PEER-TO-PEER")}</span>
+            <h2 id="send-rtr-title">{t("Send RTR")}</h2>
           </div>
         </header>
 
-        <div className="send-destination-tabs" role="group" aria-label="RTR destination">
+        <div className="send-destination-tabs" role="group" aria-label={t("RTR destination")}>
           <button
             type="button"
             className={sendMode === "user" ? "active" : ""}
             aria-pressed={sendMode === "user"}
             onClick={() => { setSendMode("user"); setMessage(null); }}
           >
-            <strong>Send to RTR User</strong>
-            <span>Instant via Email, Phone, or Account No.</span>
+            <strong>{t("Send to RTR User")}</strong>
+            <span>{t("Instant via Email, Phone, or Account No.")}</span>
           </button>
           <button
             type="button"
@@ -226,8 +228,8 @@ export default function SendRtrModal({
             aria-pressed={sendMode === "wallet"}
             onClick={() => { setSendMode("wallet"); setMessage(null); }}
           >
-            <strong>Withdraw to Wallet</strong>
-            <span>Send RTR to external wallet address</span>
+            <strong>{t("Withdraw to Wallet")}</strong>
+            <span>{t("Send RTR to external wallet address")}</span>
           </button>
         </div>
 
@@ -235,30 +237,30 @@ export default function SendRtrModal({
           <div className="send-upgrade-required" role="alert">
             <span className="send-upgrade-icon"><ShieldCheck size={18} /></span>
             <div>
-              <strong>Paid plan required</strong>
+              <strong>{t("Paid plan required")}</strong>
               <p>At least 1 paid Upgrade plan is required to send or withdraw RTR. The Free plan does not unlock transfers.</p>
-              <button type="button" onClick={onViewUpgradePlans}>View Upgrade Plans <ArrowUpRight size={14} /></button>
+              <button type="button" onClick={onViewUpgradePlans}>{t("View Upgrade Plans")} <ArrowUpRight size={14} /></button>
             </div>
           </div>
         )}
-        {accessLoading && <div className="send-access-status" role="status">Checking Upgrade plan access...</div>}
+        {accessLoading && <div className="send-access-status" role="status">{t("Checking Upgrade plan access...")}</div>}
         {accessError && !accessLoading && <div className="send-rtr-error" role="alert">{accessError}</div>}
 
         {receipt ? (
           <div className="send-rtr-receipt" aria-live="polite">
             {receipt.destinationType === "wallet" ? <Wallet size={42} aria-hidden="true" /> : <CheckCircle2 size={42} aria-hidden="true" />}
-            <strong>{receipt.destinationType === "wallet" ? "Withdrawal request submitted" : `${receipt.amount} RTR sent`}</strong>
+            <strong>{receipt.destinationType === "wallet" ? t("Withdrawal request submitted") : <>{receipt.amount} {t("RTR sent")}</>}</strong>
             {receipt.destinationType === "wallet"
-              ? <span>{receipt.amount} RTR reserved for {receipt.walletAddress}. Your request is pending processing.</span>
-              : <span>Sent to {receipt.recipientName}</span>}
-            <button className="auth-submit" type="button" onClick={onClose}>Done</button>
+              ? <span>{receipt.amount} {t("RTR reserved for")} {receipt.walletAddress}. {t("Your request is pending processing.")}</span>
+              : <span>{t("Sent to")} {receipt.recipientName}</span>}
+            <button className="auth-submit" type="button" onClick={onClose}>{t("Done")}</button>
           </div>
         ) : (
           <form className="send-rtr-form" onSubmit={requestTransfer}>
             {sendMode === "user" ? (
               <>
                 <label>
-                  Recipient
+                  {t("Recipient:")}
                   <input
                     type="text"
                     value={identifier}
@@ -268,7 +270,7 @@ export default function SendRtrModal({
                       setLookupMessage(null);
                       setIdentifier(event.target.value);
                     }}
-                    placeholder="Email, Phone, or RTR Account Number"
+                    placeholder={t("Email, Phone, or RTR Account Number")}
                     autoComplete="off"
                     required
                   />
@@ -276,7 +278,7 @@ export default function SendRtrModal({
                 {recipient ? (
                   <div className="recipient-confirmed" role="status">
                     <CheckCircle2 size={16} />
-                    <span>Recipient: {recipient.full_name?.trim() || "RTR member"}</span>
+                    <span>{t("Recipient:")} {recipient.full_name?.trim() || t("RTR member")}</span>
                   </div>
                 ) : lookupMessage ? (
                   <div className="send-rtr-error" role="alert">{lookupMessage}</div>
@@ -285,7 +287,7 @@ export default function SendRtrModal({
             ) : (
               <>
                 <label>
-                  Destination wallet address
+                  {t("Destination wallet address")}
                   <input
                     type="text"
                     value={walletAddress}
@@ -306,12 +308,12 @@ export default function SendRtrModal({
             )}
 
             <label>
-              Amount (RTR)
+              {t("Amount (RTR)")}
               <span className="send-rtr-available">
-                Available: {balance === null ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 8 })} RTR
-                <button type="button" onClick={() => setAmount(maxAmount.toString())} disabled={maxAmount <= 0}>MAX</button>
+                {t("Available:")} {balance === null ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 8 })} RTR
+                <button type="button" onClick={() => setAmount(maxAmount.toString())} disabled={maxAmount <= 0}>{t("MAX")}</button>
               </span>
-              <span className="send-rtr-minimum">Minimum: 1 RTR</span>
+              <span className="send-rtr-minimum">{t("Minimum: 1 RTR")}</span>
               <input
                 type="number"
                 inputMode="decimal"
@@ -339,7 +341,7 @@ export default function SendRtrModal({
                 Number(amount) > maxAmount
               }
             >
-              {busy ? <><LoaderCircle size={17} className="animate-spin" /> {sendMode === "wallet" ? "Submitting request..." : "Sending RTR..."}</> : <><ArrowUpRight size={17} /> Confirm & Send RTR</>}
+              {busy ? <><LoaderCircle size={17} className="animate-spin" /> {sendMode === "wallet" ? t("Submitting request...") : t("Sending RTR...")}</> : <><ArrowUpRight size={17} /> {t("Confirm & Send RTR")}</>}
             </button>
           </form>
         )}
