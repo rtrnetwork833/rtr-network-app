@@ -2318,7 +2318,7 @@ function AuthOverlay() {
       setRecoveryPassword("");
       setDateOfBirth("");
       setMode("login");
-      setMessage(body.message || "Your password has been changed. You can now log in.");
+      setMessage(body.message || "Your Login PIN has been changed. You can now log in.");
     } catch {
       setMessage("Unable to verify your recovery code right now. Please try again.");
     } finally {

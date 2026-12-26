@@ -33,7 +33,7 @@ const CORE_TEXT = [
   "Active Nodes",
   "Preferred Language",
   "Account Settings",
-  "Add / Change Your Payment PIN",
+  "Payment Settings",
   "Active",
   "Not Set",
   "Log in",
@@ -49,20 +49,20 @@ type LanguageContextValue = {
 };
 
 const CORE_TRANSLATIONS: Partial<Record<PreferredLanguage, readonly string[]>> = {
-  French: ["Tableau de bord", "Améliorations", "Marché", "Trading", "Jeu", "Portefeuille", "TOTAL CUMULÉ", "Envoyer", "Nœuds actifs", "Langue préférée", "Paramètres du compte", "Ajouter / modifier votre PIN de paiement", "Actif", "Non défini", "Se connecter", "Créer un compte"],
-  Spanish: ["Panel", "Mejoras", "Mercado", "Trading", "Juego", "Portafolio", "TOTAL ACUMULADO", "Enviar", "Nodos activos", "Idioma preferido", "Configuración de la cuenta", "Añadir / cambiar PIN de pago", "Activo", "Sin configurar", "Iniciar sesión", "Crear cuenta"],
-  Arabic: ["لوحة التحكم", "الترقيات", "السوق", "التداول", "اللعبة", "المحفظة", "الإجمالي المتراكم", "إرسال", "العُقد النشطة", "اللغة المفضلة", "إعدادات الحساب", "إضافة / تغيير رقم PIN للدفع", "نشط", "غير مضبوط", "تسجيل الدخول", "إنشاء حساب"],
-  Portuguese: ["Painel", "Melhorias", "Mercado", "Negociação", "Jogo", "Portfólio", "TOTAL ACUMULADO", "Enviar", "Nós ativos", "Idioma preferido", "Configurações da conta", "Adicionar / alterar PIN de pagamento", "Ativo", "Não definido", "Entrar", "Criar conta"],
-  German: ["Dashboard", "Upgrades", "Markt", "Handel", "Spiel", "Portfolio", "GESAMT ANGEHÄUFT", "Senden", "Aktive Nodes", "Bevorzugte Sprache", "Kontoeinstellungen", "Zahlungs-PIN hinzufügen / ändern", "Aktiv", "Nicht festgelegt", "Anmelden", "Konto erstellen"],
-  Russian: ["Панель", "Улучшения", "Рынок", "Торговля", "Игра", "Портфель", "ВСЕГО НАКОПЛЕНО", "Отправить", "Активные узлы", "Предпочитаемый язык", "Настройки аккаунта", "Добавить / изменить PIN-код платежей", "Активен", "Не задан", "Войти", "Создать аккаунт"],
-  "Chinese (Simplified)": ["仪表盘", "升级", "市场", "交易", "游戏", "投资组合", "累计总额", "发送", "活跃节点", "首选语言", "账户设置", "添加 / 更改支付 PIN", "已启用", "未设置", "登录", "创建账户"],
-  "Chinese (Traditional)": ["儀表板", "升級", "市場", "交易", "遊戲", "投資組合", "累計總額", "發送", "使用中節點", "偏好語言", "帳戶設定", "新增 / 變更付款 PIN", "已啟用", "未設定", "登入", "建立帳戶"],
-  Hindi: ["डैशबोर्ड", "अपग्रेड", "बाज़ार", "ट्रेडिंग", "खेल", "पोर्टफोलियो", "कुल अर्जित", "भेजें", "सक्रिय नोड", "पसंदीदा भाषा", "खाता सेटिंग", "पेमेंट PIN जोड़ें / बदलें", "सक्रिय", "सेट नहीं", "लॉग इन", "खाता बनाएँ"],
-  Hausa: ["Dashboard", "Haɓakawa", "Kasuwa", "Ciniki", "Wasa", "Jakar kadarori", "JIMILLAR DA AKA TARA", "Aika", "Nodes masu aiki", "Harshen da aka fi so", "Saitunan asusu", "Ƙara / canza PIN na biyan kuɗi", "Aiki", "Ba a saita ba", "Shiga", "Ƙirƙiri asusu"],
-  Yoruba: ["Dashboard", "Àtúnṣe", "Ọjà", "Ìṣòwò", "Eré", "Àpamọ́", "ÀKÓJỌPỌ̀", "Fi ránṣẹ́", "Àwọn Node tó ń ṣiṣẹ́", "Èdè ààyò", "Ètò àkọọ́lẹ̀", "Fi kún / yí PIN ìsanwó padà", "Ń ṣiṣẹ́", "Kò tíì ṣètò", "Wọlé", "Ṣẹ̀dá àkọọ́lẹ̀"],
-  Igbo: ["Dashboard", "Nkwalite", "Ahịa", "Azụmahịa", "Egwuregwu", "Pọtụfoliyo", "NGỌTA A KỌKỌTARA", "Zipu", "Nodes na-arụ ọrụ", "Asụsụ masịrị gị", "Ntọala akaụntụ", "Tinye / gbanwee PIN ịkwụ ụgwọ", "Na-arụ ọrụ", "Edebeghị", "Banye", "Mepụta akaụntụ"],
-  Swahili: ["Dashibodi", "Maboresho", "Soko", "Biashara", "Mchezo", "Jalada la mali", "JUMLA ILIYOKUSANYWA", "Tuma", "Nodi zinazotumika", "Lugha unayopendelea", "Mipangilio ya akaunti", "Ongeza / badilisha PIN ya malipo", "Inatumika", "Haijawekwa", "Ingia", "Fungua akaunti"],
-  "Nigerian Pidgin": ["Dashboard", "Upgrade", "Market", "Trading", "Game", "Portfolio", "TOTAL WEY DON GATHER", "Send", "Nodes Wey Dey Active", "Language Wey You Prefer", "Account Settings", "Add / Change Your Payment PIN", "Active", "Never Set Am", "Log in", "Create account"],
+  French: ["Tableau de bord", "Améliorations", "Marché", "Trading", "Jeu", "Portefeuille", "TOTAL CUMULÉ", "Envoyer", "Nœuds actifs", "Langue préférée", "Paramètres du compte", "Paramètres de paiement", "Actif", "Non défini", "Se connecter", "Créer un compte"],
+  Spanish: ["Panel", "Mejoras", "Mercado", "Trading", "Juego", "Portafolio", "TOTAL ACUMULADO", "Enviar", "Nodos activos", "Idioma preferido", "Configuración de la cuenta", "Configuración de pagos", "Activo", "Sin configurar", "Iniciar sesión", "Crear cuenta"],
+  Arabic: ["لوحة التحكم", "الترقيات", "السوق", "التداول", "اللعبة", "المحفظة", "الإجمالي المتراكم", "إرسال", "العُقد النشطة", "اللغة المفضلة", "إعدادات الحساب", "إعدادات الدفع", "نشط", "غير مضبوط", "تسجيل الدخول", "إنشاء حساب"],
+  Portuguese: ["Painel", "Melhorias", "Mercado", "Negociação", "Jogo", "Portfólio", "TOTAL ACUMULADO", "Enviar", "Nós ativos", "Idioma preferido", "Configurações da conta", "Configurações de pagamento", "Ativo", "Não definido", "Entrar", "Criar conta"],
+  German: ["Dashboard", "Upgrades", "Markt", "Handel", "Spiel", "Portfolio", "GESAMT ANGEHÄUFT", "Senden", "Aktive Nodes", "Bevorzugte Sprache", "Kontoeinstellungen", "Zahlungseinstellungen", "Aktiv", "Nicht festgelegt", "Anmelden", "Konto erstellen"],
+  Russian: ["Панель", "Улучшения", "Рынок", "Торговля", "Игра", "Портфель", "ВСЕГО НАКОПЛЕНО", "Отправить", "Активные узлы", "Предпочитаемый язык", "Настройки аккаунта", "Настройки платежей", "Активен", "Не задан", "Войти", "Создать аккаунт"],
+  "Chinese (Simplified)": ["仪表盘", "升级", "市场", "交易", "游戏", "投资组合", "累计总额", "发送", "活跃节点", "首选语言", "账户设置", "支付设置", "已启用", "未设置", "登录", "创建账户"],
+  "Chinese (Traditional)": ["儀表板", "升級", "市場", "交易", "遊戲", "投資組合", "累計總額", "發送", "使用中節點", "偏好語言", "帳戶設定", "付款設定", "已啟用", "未設定", "登入", "建立帳戶"],
+  Hindi: ["डैशबोर्ड", "अपग्रेड", "बाज़ार", "ट्रेडिंग", "खेल", "पोर्टफोलियो", "कुल अर्जित", "भेजें", "सक्रिय नोड", "पसंदीदा भाषा", "खाता सेटिंग", "भुगतान सेटिंग", "सक्रिय", "सेट नहीं", "लॉग इन", "खाता बनाएँ"],
+  Hausa: ["Dashboard", "Haɓakawa", "Kasuwa", "Ciniki", "Wasa", "Jakar kadarori", "JIMILLAR DA AKA TARA", "Aika", "Nodes masu aiki", "Harshen da aka fi so", "Saitunan asusu", "Saitunan biyan kuɗi", "Aiki", "Ba a saita ba", "Shiga", "Ƙirƙiri asusu"],
+  Yoruba: ["Dashboard", "Àtúnṣe", "Ọjà", "Ìṣòwò", "Eré", "Àpamọ́", "ÀKÓJỌPỌ̀", "Fi ránṣẹ́", "Àwọn Node tó ń ṣiṣẹ́", "Èdè ààyò", "Ètò àkọọ́lẹ̀", "Ètò ìsanwó", "Ń ṣiṣẹ́", "Kò tíì ṣètò", "Wọlé", "Ṣẹ̀dá àkọọ́lẹ̀"],
+  Igbo: ["Dashboard", "Nkwalite", "Ahịa", "Azụmahịa", "Egwuregwu", "Pọtụfoliyo", "NGỌTA A KỌKỌTARA", "Zipu", "Nodes na-arụ ọrụ", "Asụsụ masịrị gị", "Ntọala akaụntụ", "Ntọala ịkwụ ụgwọ", "Na-arụ ọrụ", "Edebeghị", "Banye", "Mepụta akaụntụ"],
+  Swahili: ["Dashibodi", "Maboresho", "Soko", "Biashara", "Mchezo", "Jalada la mali", "JUMLA ILIYOKUSANYWA", "Tuma", "Nodi zinazotumika", "Lugha unayopendelea", "Mipangilio ya akaunti", "Mipangilio ya malipo", "Inatumika", "Haijawekwa", "Ingia", "Fungua akaunti"],
+  "Nigerian Pidgin": ["Dashboard", "Upgrade", "Market", "Trading", "Game", "Portfolio", "TOTAL WEY DON GATHER", "Send", "Nodes Wey Dey Active", "Language Wey You Prefer", "Account Settings", "Payment Settings", "Active", "Never Set Am", "Log in", "Create account"],
 };
 
 const rtlLanguageCodes = new Set(["ar", "ckb", "dv", "fa", "he", "iw", "ps", "ur", "yi"]);

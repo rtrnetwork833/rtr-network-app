@@ -133,6 +133,34 @@ button { font: inherit; }
 .settings-sheet { padding: 15px; color: #FFFFFF; background: #0D1B33; border: 1px solid #1E3A6E; border-radius: 16px; }
 .settings-detail-content { display: grid; gap: 15px; }
 .settings-muted { color: #94A3B8; font-size: 12px; line-height: 1.65; }
+.settings-hub-options { display: grid; gap: 10px; }
+.settings-hub-card {
+  min-height: 72px;
+  width: 100%;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 11px;
+  color: #FFFFFF;
+  text-align: left;
+  background: #0D1B33;
+  border: 1px solid #1E3A6E;
+  border-radius: 13px;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, transform .16s ease;
+}
+.settings-hub-card:hover, .settings-hub-card:focus-visible { background: #13264A; border-color: #2563EB; outline: none; }
+.settings-hub-card:active { transform: scale(.99); }
+.settings-hub-card:disabled { cursor: wait; opacity: .65; }
+.settings-hub-card > svg { color: #60A5FA; }
+.settings-hub-icon { width: 36px; height: 36px; display: grid; place-items: center; color: #60A5FA; background: rgba(37, 99, 235, .16); border: 1px solid rgba(59, 130, 246, .24); border-radius: 10px; }
+.settings-hub-copy { min-width: 0; display: grid; gap: 5px; }
+.settings-hub-copy strong { color: #FFFFFF; font-size: 12px; }
+.settings-hub-copy small { color: #94A3B8; font-size: 10px; line-height: 1.45; }
+.settings-protection-card { display: flex; align-items: flex-start; gap: 10px; padding: 13px; color: #BFDBFE; background: #0D1B33; border: 1px solid #1E3A6E; border-radius: 12px; }
+.settings-protection-card > svg { flex: 0 0 auto; color: #3B82F6; }
+.settings-protection-card p { color: #CBD5E1; font-size: 11px; line-height: 1.5; }
 .settings-security-status { display: flex; align-items: center; gap: 12px; padding: 14px; color: #60A5FA; background: #071224; border: 1px solid #1E3A6E; border-radius: 12px; }
 .settings-security-status.is-active { background: #0D1B33; border-color: rgba(74, 222, 128, .38); }
 .settings-security-badge { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; color: #60A5FA; background: rgba(37, 99, 235, .16); border-radius: 11px; }

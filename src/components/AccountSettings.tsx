@@ -24,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
 import LanguagePickerModal from "@/components/LanguagePickerModal";
 import { INVALID_TOTP_CODE_MESSAGE } from "@/lib/auth/totp";
 import type { PreferredLanguage } from "@/lib/languages";
@@ -65,8 +64,8 @@ type SettingsProfile = {
 type SettingsAction =
   | "two_factor"
   | "biometric"
-  | "password"
-  | "payment_pin"
+  | "login_settings"
+  | "payment_settings"
   | "language"
   | "whitepaper"
   | "roadmap"
@@ -75,6 +74,11 @@ type SettingsAction =
   | "contact";
 type MfaFactor = { id: string; factor_type: string; status: string; friendly_name?: string };
 type TotpDisableMethod = "authenticator" | "payment_pin";
+type SecuritySubView =
+  | "change_login_pin"
+  | "forgot_login_pin"
+  | "change_payment_pin"
+  | "forgot_payment_pin";
 
 type AccountSettingsProps = {
   userId: string;
@@ -116,6 +120,7 @@ export default function AccountSettings({
   const [profile, setProfile] = useState<SettingsProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selectedAction, setSelectedAction] = useState<SettingsAction | null>(null);
+  const [securitySubView, setSecuritySubView] = useState<SecuritySubView | null>(null);
   const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -133,12 +138,24 @@ export default function AccountSettings({
   const [disableTotpOpen, setDisableTotpOpen] = useState(false);
   const [disableTotpMethod, setDisableTotpMethod] = useState<TotpDisableMethod>("authenticator");
   const [disableTotpCredential, setDisableTotpCredential] = useState("");
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [currentLoginPin, setCurrentLoginPin] = useState("");
+  const [newLoginPin, setNewLoginPin] = useState("");
+  const [confirmNewLoginPin, setConfirmNewLoginPin] = useState("");
+  const [loginRecoveryStep, setLoginRecoveryStep] = useState<"request" | "verify">("request");
+  const [loginRecoveryDateOfBirth, setLoginRecoveryDateOfBirth] = useState("");
+  const [loginRecoveryCode, setLoginRecoveryCode] = useState("");
+  const [loginRecoveryNewPin, setLoginRecoveryNewPin] = useState("");
+  const [loginRecoveryConfirmPin, setLoginRecoveryConfirmPin] = useState("");
+  const [paymentPinCurrent, setPaymentPinCurrent] = useState("");
+  const [paymentPinNew, setPaymentPinNew] = useState("");
+  const [paymentPinConfirm, setPaymentPinConfirm] = useState("");
+  const [paymentRecoveryLoginPin, setPaymentRecoveryLoginPin] = useState("");
+  const [paymentRecoveryNewPin, setPaymentRecoveryNewPin] = useState("");
+  const [paymentRecoveryConfirmPin, setPaymentRecoveryConfirmPin] = useState("");
+  const [paymentRecoveryTotpCode, setPaymentRecoveryTotpCode] = useState("");
+  const [paymentRecoveryRequiresTotp, setPaymentRecoveryRequiresTotp] = useState(false);
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketMessage, setTicketMessage] = useState("");
-  const [paymentPinMode, setPaymentPinMode] = useState<PaymentPinMode>("setup");
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
   const credentialStorageKey = `rtr-webauthn-credential:${userId}`;
@@ -198,10 +215,8 @@ export default function AccountSettings({
 
   function openAction(action: SettingsAction) {
     setSelectedAction(action);
+    setSecuritySubView(null);
     if (action === "language") setLanguagePickerOpen(true);
-    if (action === "payment_pin") {
-      setPaymentPinMode(profile?.hasPaymentPin ? "change" : "setup");
-    }
     setMessage(null);
     setBusy(false);
   }
@@ -521,9 +536,9 @@ export default function AccountSettings({
     event.preventDefault();
     setMessage(null);
     if (
-      !/^\d{6}$/.test(currentPassword) ||
-      !/^\d{6}$/.test(newPassword) ||
-      newPassword !== confirmPassword
+      !/^\d{6}$/.test(currentLoginPin) ||
+      !/^\d{6}$/.test(newLoginPin) ||
+      newLoginPin !== confirmNewLoginPin
     ) {
       setMessage("Enter your current 6-digit PIN and confirm the same new 6-digit sign-in PIN.");
       return;
@@ -533,18 +548,103 @@ export default function AccountSettings({
       const response = await fetch("/api/auth/change-pin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPin: currentPassword, newPin: newPassword }),
+        body: JSON.stringify({ currentPin: currentLoginPin, newPin: newLoginPin }),
         cache: "no-store",
       });
       if (!response.ok) {
         throw new Error(await readResponseError(response, "Unable to update your sign-in PIN."));
       }
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setMessage("Your sign-in PIN has been updated.");
+      setCurrentLoginPin("");
+      setNewLoginPin("");
+      setConfirmNewLoginPin("");
+      setSecuritySubView(null);
+      setMessage(t("Your Login PIN has been updated."));
     } catch (passwordError) {
       setMessage(passwordError instanceof Error ? passwordError.message : "Unable to update your sign-in PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestLoginPinRecovery(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!displayEmail || displayEmail === "Email unavailable" || !loginRecoveryDateOfBirth) {
+      setMessage("Enter your date of birth to verify your account.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: displayEmail, dateOfBirth: loginRecoveryDateOfBirth }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to send a recovery code."));
+      }
+      setLoginRecoveryStep("verify");
+      setLoginRecoveryCode("");
+      setLoginRecoveryNewPin("");
+      setLoginRecoveryConfirmPin("");
+      setMessage(t("A six-digit recovery code was sent to your email."));
+    } catch (recoveryError) {
+      setMessage(recoveryError instanceof Error ? recoveryError.message : "Unable to send a recovery code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyLoginPinRecovery(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      !/^\d{6}$/.test(loginRecoveryCode) ||
+      !/^\d{6}$/.test(loginRecoveryNewPin) ||
+      loginRecoveryNewPin !== loginRecoveryConfirmPin
+    ) {
+      setMessage("Enter the 6-digit recovery code and matching new Login PIN.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: displayEmail,
+          code: loginRecoveryCode,
+          newPassword: loginRecoveryNewPin,
+        }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to verify your recovery code."));
+      }
+      setLoginRecoveryStep("request");
+      setLoginRecoveryDateOfBirth("");
+      setLoginRecoveryCode("");
+      setLoginRecoveryNewPin("");
+      setLoginRecoveryConfirmPin("");
+      setSecuritySubView(null);
+      setMessage(t("Your Login PIN was reset. You are still signed in."));
+    } catch (recoveryError) {
+      setMessage(recoveryError instanceof Error ? recoveryError.message : "Unable to verify your recovery code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOutOtherDevices() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "others" });
+      if (error) throw error;
+      setMessage(t("All other sessions signed out"));
+    } catch (signOutError) {
+      setMessage(signOutError instanceof Error ? signOutError.message : "Unable to sign out other sessions.");
     } finally {
       setBusy(false);
     }
@@ -568,10 +668,77 @@ export default function AccountSettings({
       });
       if (!response.ok) throw new Error(await readResponseError(response, "Unable to save your Payment PIN."));
       setProfile((current) => current ? { ...current, hasPaymentPin: true } : current);
-      setSelectedAction(null);
-      setMessage(null);
+      setPaymentPinCurrent("");
+      setPaymentPinNew("");
+      setPaymentPinConfirm("");
+      setSecuritySubView(null);
+      setMessage(t(hasPin ? "Payment PIN updated." : "Payment PIN created."));
     } catch (pinError) {
       setMessage(pinError instanceof Error ? pinError.message : "Unable to save your Payment PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startPaymentPinRecovery() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { data, error } = await supabase.auth.mfa.listFactors();
+      if (error) throw error;
+      setPaymentRecoveryRequiresTotp(
+        ((data?.all ?? []) as MfaFactor[]).some(
+          (factor) => factor.factor_type === "totp" && factor.status === "verified",
+        ),
+      );
+      setPaymentRecoveryLoginPin("");
+      setPaymentRecoveryNewPin("");
+      setPaymentRecoveryConfirmPin("");
+      setPaymentRecoveryTotpCode("");
+      setSecuritySubView("forgot_payment_pin");
+    } catch (recoveryError) {
+      setMessage(recoveryError instanceof Error ? recoveryError.message : "Unable to load your 2FA status.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetPaymentPin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      !/^\d{6}$/.test(paymentRecoveryLoginPin) ||
+      !/^\d{6}$/.test(paymentRecoveryNewPin) ||
+      paymentRecoveryNewPin !== paymentRecoveryConfirmPin ||
+      (paymentRecoveryRequiresTotp && !/^\d{6}$/.test(paymentRecoveryTotpCode))
+    ) {
+      setMessage("Enter valid 6-digit verification codes and matching new Payment PINs.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/reset-payment-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          loginPin: paymentRecoveryLoginPin,
+          pin: paymentRecoveryNewPin,
+          confirmation: paymentRecoveryConfirmPin,
+          ...(paymentRecoveryRequiresTotp ? { totpCode: paymentRecoveryTotpCode } : {}),
+        }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to reset your Payment PIN."));
+      }
+      setPaymentRecoveryLoginPin("");
+      setPaymentRecoveryNewPin("");
+      setPaymentRecoveryConfirmPin("");
+      setPaymentRecoveryTotpCode("");
+      setSecuritySubView(null);
+      setMessage(t("Payment PIN reset successfully."));
+    } catch (recoveryError) {
+      setMessage(recoveryError instanceof Error ? recoveryError.message : "Unable to reset your Payment PIN.");
     } finally {
       setBusy(false);
     }
@@ -616,8 +783,8 @@ export default function AccountSettings({
   const settingsRows: Array<[SettingsAction | "sign_out", string, typeof ShieldCheck]> = [
     ["two_factor", "Two-Factor Authentication (2FA)", ShieldCheck],
     ["biometric", "Enable Fingerprint / Face ID", Fingerprint],
-    ["password", "Change Your Password", KeyRound],
-    ["payment_pin", "Add / Change Your Payment PIN", LockKeyhole],
+    ["login_settings", "Login Settings", KeyRound],
+    ["payment_settings", "Payment Settings", LockKeyhole],
     ["language", "Change Your Language", Languages],
     ["whitepaper", "Read Whitepaper", BookOpen],
     ["roadmap", "Read Roadmap", Route],
@@ -630,8 +797,8 @@ export default function AccountSettings({
   const actionTitles: Record<SettingsAction, string> = {
     two_factor: "Two-Factor Authentication",
     biometric: "Fingerprint / Face ID",
-    password: "Change Your Password",
-    payment_pin: "Add / Change Your Payment PIN",
+    login_settings: "Login Settings",
+    payment_settings: "Payment Settings",
     language: "Change Your Language",
     whitepaper: "RTR Network Whitepaper",
     roadmap: "RTR Network Roadmap",
@@ -639,6 +806,310 @@ export default function AccountSettings({
     about: "About RTR Network",
     contact: "Support & Contact",
   };
+
+  const securitySubViewTitles: Record<SecuritySubView, string> = {
+    change_login_pin: "Change Login PIN",
+    forgot_login_pin: "Forgot Login PIN",
+    change_payment_pin: "Change Payment PIN",
+    forgot_payment_pin: "Forgot Payment PIN",
+  };
+
+  function renderSecurityHubCard(
+    title: string,
+    description: string,
+    Icon: typeof ShieldCheck,
+    onClick: () => void,
+  ) {
+    return (
+      <button
+        className="settings-hub-card"
+        type="button"
+        key={title}
+        disabled={busy}
+        onClick={() => {
+          setMessage(null);
+          onClick();
+        }}
+      >
+        <span className="settings-hub-icon"><Icon size={19} /></span>
+        <span className="settings-hub-copy">
+          <strong>{t(title)}</strong>
+          <small>{t(description)}</small>
+        </span>
+        <ChevronRight size={17} />
+      </button>
+    );
+  }
+
+  function renderLoginSettings() {
+    if (securitySubView === "change_login_pin") {
+      return (
+        <div className="settings-detail-content">
+          <p className="settings-muted">{t("Verify your current Login PIN, then choose a new 6-digit Login PIN.")}</p>
+          <form className="settings-form" onSubmit={(event) => void changeSignInPassword(event)}>
+            <label>{t("Current 6-Digit Login PIN")}
+              <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={6} value={currentLoginPin} onChange={(event) => setCurrentLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+            </label>
+            <label>{t("New 6-Digit Login PIN")}
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={newLoginPin} onChange={(event) => setNewLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+            </label>
+            <label>{t("Confirm New 6-Digit Login PIN")}
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={confirmNewLoginPin} onChange={(event) => setConfirmNewLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+            </label>
+            <button className="settings-primary-button" type="submit" disabled={busy}>
+              {busy ? t("Updating...") : t("Update Login PIN")}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    if (securitySubView === "forgot_login_pin") {
+      return (
+        <div className="settings-detail-content">
+          {loginRecoveryStep === "request" ? (
+            <>
+              <div className="settings-security-status">
+                <Mail size={20} />
+                <div>
+                  <strong>{t("Verify your email")}</strong>
+                  <span data-no-translate>{displayEmail}</span>
+                </div>
+              </div>
+              <p className="settings-muted">{t("Confirm your date of birth and we will email you a 6-digit recovery code.")}</p>
+              <form className="settings-form" onSubmit={(event) => void requestLoginPinRecovery(event)}>
+                <label>{t("Date of birth")}
+                  <input
+                    type="date"
+                    autoComplete="bday"
+                    value={loginRecoveryDateOfBirth}
+                    onChange={(event) => setLoginRecoveryDateOfBirth(event.target.value)}
+                    required
+                  />
+                </label>
+                <button className="settings-primary-button" type="submit" disabled={busy}>
+                  {busy ? t("Sending...") : t("Send recovery code")}
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="settings-muted">
+                {t("Enter the 6-digit code sent to")} <strong data-no-translate>{displayEmail}</strong>.
+              </p>
+              <form className="settings-form" onSubmit={(event) => void verifyLoginPinRecovery(event)}>
+                <label>{t("6-Digit Recovery Code")}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={loginRecoveryCode}
+                    onChange={(event) => setLoginRecoveryCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                </label>
+                <label>{t("New 6-Digit Login PIN")}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    maxLength={6}
+                    value={loginRecoveryNewPin}
+                    onChange={(event) => setLoginRecoveryNewPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                </label>
+                <label>{t("Confirm New 6-Digit Login PIN")}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    maxLength={6}
+                    value={loginRecoveryConfirmPin}
+                    onChange={(event) => setLoginRecoveryConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                </label>
+                <button className="settings-primary-button" type="submit" disabled={busy}>
+                  {busy ? t("Verifying...") : t("Reset Login PIN")}
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="settings-detail-content">
+        <div className="settings-hub-options">
+          {renderSecurityHubCard(
+            "Change Login PIN",
+            "Verify your current PIN and set a new sign-in PIN.",
+            KeyRound,
+            () => {
+              setCurrentLoginPin("");
+              setNewLoginPin("");
+              setConfirmNewLoginPin("");
+              setSecuritySubView("change_login_pin");
+            },
+          )}
+          {renderSecurityHubCard(
+            "Forgot Login PIN",
+            "Verify your email and reset your sign-in PIN.",
+            Mail,
+            () => {
+              setLoginRecoveryStep("request");
+              setLoginRecoveryDateOfBirth("");
+              setSecuritySubView("forgot_login_pin");
+            },
+          )}
+          {renderSecurityHubCard(
+            "Log Out Other Devices",
+            "End other active sessions while keeping this device signed in.",
+            LogOut,
+            () => void signOutOtherDevices(),
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderPaymentPinForm(changeExisting: boolean) {
+    return (
+      <form
+        className="settings-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void savePaymentPin(paymentPinNew, paymentPinConfirm, paymentPinCurrent);
+        }}
+      >
+        {changeExisting && (
+          <label>{t("Current 6-Digit Payment PIN")}
+            <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={6} value={paymentPinCurrent} onChange={(event) => setPaymentPinCurrent(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+          </label>
+        )}
+        <label>{t("New 6-Digit Payment PIN")}
+          <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentPinNew} onChange={(event) => setPaymentPinNew(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+        </label>
+        <label>{t("Confirm New 6-Digit Payment PIN")}
+          <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentPinConfirm} onChange={(event) => setPaymentPinConfirm(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+        </label>
+        <button className="settings-primary-button" type="submit" disabled={busy}>
+          {busy ? t("Saving...") : t(changeExisting ? "Update Payment PIN" : "Create Payment PIN")}
+        </button>
+      </form>
+    );
+  }
+
+  function renderPaymentSettings() {
+    if (!profile?.hasPaymentPin) {
+      return (
+        <div className="settings-detail-content">
+          <div className="settings-security-status">
+            <LockKeyhole size={20} />
+            <div>
+              <strong>{t("Payment PIN not set")}</strong>
+              <span>{t("Protect sensitive account actions with a separate 6-digit PIN.")}</span>
+            </div>
+          </div>
+          <div className="settings-protection-card">
+            <ShieldCheck size={18} />
+            <p>{t("Your Payment PIN protects Send, Withdraw, Upgrades, Trading, Game, and Portfolio actions.")}</p>
+          </div>
+          {renderPaymentPinForm(false)}
+        </div>
+      );
+    }
+
+    if (securitySubView === "change_payment_pin") {
+      return (
+        <div className="settings-detail-content">
+          <p className="settings-muted">{t("Verify your current Payment PIN, then set and confirm a new one.")}</p>
+          {renderPaymentPinForm(true)}
+        </div>
+      );
+    }
+
+    if (securitySubView === "forgot_payment_pin") {
+      return (
+        <div className="settings-detail-content">
+          <div className="settings-security-status">
+            <ShieldCheck size={20} />
+            <div>
+              <strong>{t("Verify account ownership")}</strong>
+              <span>{t("Enter your Login PIN and authenticator code to reset your Payment PIN.")}</span>
+            </div>
+          </div>
+          <form className="settings-form" onSubmit={(event) => void resetPaymentPin(event)}>
+            <label>{t("6-Digit Login PIN")}
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={6}
+                value={paymentRecoveryLoginPin}
+                onChange={(event) => setPaymentRecoveryLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                required
+              />
+            </label>
+            {paymentRecoveryRequiresTotp && (
+              <label>{t("Authenticator Verification Code")}
+                <input
+                  type="text"
+                  className="settings-totp-code-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={paymentRecoveryTotpCode}
+                  onChange={(event) => setPaymentRecoveryTotpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  required
+                />
+              </label>
+            )}
+            <label>{t("New 6-Digit Payment PIN")}
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryNewPin} onChange={(event) => setPaymentRecoveryNewPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+            </label>
+            <label>{t("Confirm New 6-Digit Payment PIN")}
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryConfirmPin} onChange={(event) => setPaymentRecoveryConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+            </label>
+            <button className="settings-primary-button" type="submit" disabled={busy}>
+              {busy ? t("Verifying...") : t("Reset Payment PIN")}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    return (
+      <div className="settings-detail-content">
+        <div className="settings-hub-options">
+          {renderSecurityHubCard(
+            "Change Payment PIN",
+            "Verify your current Payment PIN and choose a new one.",
+            KeyRound,
+            () => {
+              setPaymentPinCurrent("");
+              setPaymentPinNew("");
+              setPaymentPinConfirm("");
+              setSecuritySubView("change_payment_pin");
+            },
+          )}
+          {renderSecurityHubCard(
+            "Forgot Payment PIN",
+            "Verify your Login PIN and 2FA, when enabled, to reset it.",
+            Mail,
+            () => void startPaymentPinRecovery(),
+          )}
+        </div>
+        <div className="settings-protection-card">
+          <ShieldCheck size={18} />
+          <p>{t("Universal PIN Lock: Active across all tabs")}</p>
+        </div>
+      </div>
+    );
+  }
 
   function renderDetail() {
     switch (selectedAction) {
@@ -862,24 +1333,10 @@ export default function AccountSettings({
             <p className="settings-muted">Biometrics confirm your identity on this device while you remain signed in. They do not replace your Supabase sign-in credentials.</p>
           </div>
         );
-      case "password":
-        return (
-          <div className="settings-detail-content">
-            <p className="settings-muted">Verify your current credential, then set a new 6-digit sign-in PIN. This is separate from your Payment PIN.</p>
-            <form className="settings-form" onSubmit={(event) => void changeSignInPassword(event)}>
-              <label>{t("Current 6-digit sign-in PIN")}
-                <input type="password" inputMode="numeric" autoComplete="current-password" maxLength={6} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
-              </label>
-              <label>{t("New 6-digit sign-in PIN")}
-                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
-              </label>
-              <label>{t("Confirm new sign-in PIN")}
-                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
-              </label>
-              <button className="settings-primary-button" type="submit" disabled={busy}>{busy ? t("Updating...") : t("Update sign-in PIN")}</button>
-            </form>
-          </div>
-        );
+      case "login_settings":
+        return renderLoginSettings();
+      case "payment_settings":
+        return renderPaymentSettings();
       case "language":
         return (
           <div className="settings-detail-content">
@@ -966,25 +1423,32 @@ export default function AccountSettings({
 
   return (
     <main className="app-shell settings-shell">
-      {selectedAction !== "payment_pin" && !(selectedAction === "language" && languagePickerOpen) && (
+      {!(selectedAction === "language" && languagePickerOpen) && (
         <header className="topbar">
           <button
             className="settings-back"
             type="button"
             onClick={() => {
-              if (selectedAction) {
+              if (securitySubView) {
+                setSecuritySubView(null);
+                setMessage(null);
+              } else if (selectedAction) {
                 setSelectedAction(null);
                 setMessage(null);
               } else {
                 onBack();
               }
             }}
-            aria-label={selectedAction ? "Back to account settings" : "Back to dashboard"}
+            aria-label={securitySubView && selectedAction
+              ? `Back to ${actionTitles[selectedAction]}`
+              : selectedAction ? "Back to account settings" : "Back to dashboard"}
           >
             <ArrowLeft size={20} />
           </button>
           <strong className="settings-top-title">
-            {t(selectedAction ? actionTitles[selectedAction] : "Account Settings")}
+            {t(securitySubView
+              ? securitySubViewTitles[securitySubView]
+              : selectedAction ? actionTitles[selectedAction] : "Account Settings")}
           </strong>
           <div className="avatar-button" aria-hidden="true">
             {displayAvatar ? <img src={displayAvatar} alt="" /> : <UserRound size={20} />}
@@ -1032,14 +1496,14 @@ export default function AccountSettings({
                 className={`settings-row${action === "sign_out" ? " settings-signout" : ""}`}
                 type="button"
                 key={action}
-                disabled={action === "payment_pin" && !profile}
+                disabled={action === "payment_settings" && !profile}
                 onClick={() => action === "sign_out"
                   ? onSignOut()
                   : openAction(action)}
               >
                 <span><Icon size={18} />{t(label)}</span>
                 <span className="settings-row-trailing">
-                  {action === "payment_pin" && profile && (
+                  {action === "payment_settings" && profile && (
                     <small className={`settings-row-status${profile.hasPaymentPin ? " active" : ""}`}>
                       {profile.hasPaymentPin ? t("Active") : t("Not Set")}
                     </small>
@@ -1081,15 +1545,6 @@ export default function AccountSettings({
         </div>
       )}
 
-      {selectedAction === "payment_pin" && (
-        <PaymentPinModal
-          mode={paymentPinMode}
-          busy={busy}
-          error={message}
-          onClose={() => { setSelectedAction(null); setMessage(null); }}
-          onSubmit={(pin, confirmation, currentPin) => void savePaymentPin(pin, confirmation, currentPin)}
-        />
-      )}
       {languagePickerOpen && (
         <LanguagePickerModal
           selectedLanguage={language}
