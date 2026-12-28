@@ -36,7 +36,7 @@ export async function POST(request: Request) {
 
   const { data: profile, error: profileError } = await serviceClient
     .from("profiles")
-    .select("payment_pin_hash")
+    .select("payment_pin_hash, biometric_pay_enabled, webauthn_credential_id")
     .eq("id", user.id)
     .maybeSingle();
   if (profileError) {
@@ -46,7 +46,12 @@ export async function POST(request: Request) {
 
   const hasPaymentPin = typeof profile?.payment_pin_hash === "string";
   if (body.action === "status") {
-    return NextResponse.json({ hasPaymentPin });
+    return NextResponse.json({
+      hasPaymentPin,
+      biometricPayEnabled: profile?.biometric_pay_enabled === true &&
+        typeof profile.webauthn_credential_id === "string",
+      credentialId: profile?.webauthn_credential_id ?? null,
+    });
   }
 
   const attemptKey = clientKey(request, `payment-pin:${user.id}`);

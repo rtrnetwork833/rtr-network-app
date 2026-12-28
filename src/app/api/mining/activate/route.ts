@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 
-  const paymentPinResult = await checkPaymentPin(request, user.id, body.paymentPin);
+  const paymentPinResult = await checkPaymentPin(request, user.id, body.paymentPin, { allowBiometricToken: true });
   if (!paymentPinResult.ok) {
     return NextResponse.json(
       {

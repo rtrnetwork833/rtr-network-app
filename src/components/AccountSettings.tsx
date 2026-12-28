@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   Camera,
@@ -60,6 +59,7 @@ type SettingsProfile = {
   hasPaymentPin: boolean;
   hasWebAuthnCredential: boolean;
   webauthn_credential_id: string | null;
+  biometric_pay_enabled: boolean;
 };
 type SettingsAction =
   | "two_factor"
@@ -177,7 +177,7 @@ export default function AccountSettings({
   }, []);
 
   useEffect(() => {
-    if (selectedAction !== "two_factor" && selectedAction !== "biometric") return;
+    if (selectedAction !== "two_factor" && selectedAction !== "biometric" && selectedAction !== "payment_settings") return;
     let active = true;
     setMfaLoading(true);
     const loadFactors = selectedAction === "two_factor"
@@ -202,12 +202,17 @@ export default function AccountSettings({
     return () => { active = false; };
   }, [selectedAction]);
 
+  useEffect(() => {
+    if (selectedAction || securitySubView) window.scrollTo(0, 0);
+  }, [selectedAction, securitySubView]);
+
   const activeTotpFactor = totpFactors.find((factor) => factor.status === "verified");
   const biometricEnabled = Boolean(
     profile?.hasWebAuthnCredential &&
     profile.webauthn_credential_id &&
     passkeyIds.includes(profile.webauthn_credential_id),
   );
+  const biometricPayEnabled = profile?.biometric_pay_enabled === true;
   const accountNumber = profile?.rtr_account_number?.trim() || null;
   const displayName = profile?.full_name?.trim() || profileName || "RTR Network member";
   const displayEmail = profile?.email || email || "Email unavailable";
@@ -408,7 +413,7 @@ export default function AccountSettings({
   async function registerBiometric() {
     if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
       setMessage("This browser does not support device biometrics.");
-      return;
+      return false;
     }
     setBusy(true);
     setMessage(null);
@@ -457,8 +462,38 @@ export default function AccountSettings({
         : current);
       await refreshPasskeys();
       setMessage("Device biometrics are registered for in-session confirmation.");
+      return true;
     } catch (biometricError) {
       setMessage(biometricError instanceof Error ? biometricError.message : "Unable to register device biometrics.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function togglePaymentBiometrics() {
+    if (busy || mfaLoading) return;
+    const enable = !biometricPayEnabled;
+    if (enable && !biometricEnabled) {
+      const registered = await registerBiometric();
+      if (!registered) return;
+    }
+
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/profile/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ biometric_pay_enabled: enable }),
+      });
+      if (!response.ok) {
+        throw new Error(await readResponseError(response, "Unable to update biometric payment settings."));
+      }
+      setProfile((current) => current ? { ...current, biometric_pay_enabled: enable } : current);
+      setMessage(enable ? "Biometric payments are enabled." : "Biometric payments are disabled.");
+    } catch (biometricError) {
+      setMessage(biometricError instanceof Error ? biometricError.message : "Unable to update biometric payment settings.");
     } finally {
       setBusy(false);
     }
@@ -1102,10 +1137,24 @@ export default function AccountSettings({
             Mail,
             () => void startPaymentPinRecovery(),
           )}
-        </div>
-        <div className="settings-protection-card">
-          <ShieldCheck size={18} />
-          <p>{t("Universal PIN Lock: Active across all tabs")}</p>
+          <div className="settings-hub-card settings-biometric-option">
+            <span className="settings-hub-icon"><Fingerprint size={19} /></span>
+            <span className="settings-hub-copy">
+              <strong>{t("Pay with Fingerprint / Face ID")}</strong>
+              <small>{t("Use device biometrics to authorize payments, with your Payment PIN as fallback.")}</small>
+            </span>
+            <button
+              className="settings-toggle"
+              type="button"
+              role="switch"
+              aria-label={t("Pay with Fingerprint / Face ID")}
+              aria-checked={biometricPayEnabled}
+              disabled={busy || mfaLoading}
+              onClick={() => void togglePaymentBiometrics()}
+            >
+              <span />
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1423,8 +1472,7 @@ export default function AccountSettings({
 
   return (
     <main className="app-shell settings-shell">
-      {!(selectedAction === "language" && languagePickerOpen) && (
-        <header className="topbar">
+      <header className="topbar">
           <button
             className="settings-back"
             type="button"
@@ -1443,21 +1491,17 @@ export default function AccountSettings({
               ? `Back to ${actionTitles[selectedAction]}`
               : selectedAction ? "Back to account settings" : "Back to dashboard"}
           >
-            <ArrowLeft size={20} />
+            <span aria-hidden="true">←</span>
           </button>
           <strong className="settings-top-title">
             {t(securitySubView
               ? securitySubViewTitles[securitySubView]
               : selectedAction ? actionTitles[selectedAction] : "Account Settings")}
           </strong>
-          <div className="avatar-button" aria-hidden="true">
-            {displayAvatar ? <img src={displayAvatar} alt="" /> : <UserRound size={20} />}
-          </div>
-        </header>
-      )}
+      </header>
 
       <section className="settings-content">
-        <div className="settings-identity">
+        {!selectedAction && <div className="settings-identity">
           <button
             type="button"
             className="settings-avatar settings-avatar-button"
@@ -1481,7 +1525,7 @@ export default function AccountSettings({
               {copiedAccount ? <Check size={15} /> : <Copy size={15} />}
             </button>
           )}
-        </div>
+        </div>}
 
         {profileError && <div className="settings-feedback error" role="alert">{profileError}</div>}
         {selectedAction ? (
@@ -1503,9 +1547,9 @@ export default function AccountSettings({
               >
                 <span><Icon size={18} />{t(label)}</span>
                 <span className="settings-row-trailing">
-                  {action === "payment_settings" && profile && (
-                    <small className={`settings-row-status${profile.hasPaymentPin ? " active" : ""}`}>
-                      {profile.hasPaymentPin ? t("Active") : t("Not Set")}
+                  {action === "payment_settings" && profile?.hasPaymentPin && (
+                    <small className="settings-row-status active">
+                      {t("Active")}
                     </small>
                   )}
                   <ChevronRight size={16} />

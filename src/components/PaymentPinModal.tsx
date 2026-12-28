@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Fingerprint, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useTranslation } from "@/context/LanguageContext";
 
 export type PaymentPinMode = "verify" | "setup" | "change";
@@ -10,7 +10,9 @@ type PaymentPinModalProps = {
   mode: PaymentPinMode;
   busy: boolean;
   error: string | null;
+  biometricEnabled: boolean;
   onClose?: () => void;
+  onBiometricVerify: () => void;
   onSubmit: (pin: string, confirmation: string, currentPin: string) => void;
 };
 
@@ -18,7 +20,9 @@ export default function PaymentPinModal({
   mode,
   busy,
   error,
+  biometricEnabled,
   onClose,
+  onBiometricVerify,
   onSubmit,
 }: PaymentPinModalProps) {
   const { t } = useTranslation();
@@ -64,6 +68,17 @@ export default function PaymentPinModal({
             ? "Verify your Payment PIN to continue with this transaction."
             : "This separate PIN protects transfers, withdrawals, and other financial actions."}
         </p>
+        {biometricEnabled && (
+          <button
+            className="payment-pin-biometric"
+            type="button"
+            onClick={onBiometricVerify}
+            disabled={busy}
+          >
+            <Fingerprint size={18} />
+            {t(busy ? "Verifying with biometrics..." : "Biometric Verification (Fingerprint / Face ID)")}
+          </button>
+        )}
         <form
           onSubmit={(event) => {
             event.preventDefault();

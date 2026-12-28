@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   } catch {
     requestBody = {};
   }
-  const paymentPinResult = await checkPaymentPin(request, user.id, requestBody.paymentPin);
+  const paymentPinResult = await checkPaymentPin(request, user.id, requestBody.paymentPin, { allowBiometricToken: true });
   if (!paymentPinResult.ok) {
     return NextResponse.json(
       {

@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     (sendType === "user" && (typeof recipientId !== "string" || recipientId === user.id)) ||
     (sendType === "wallet" && (typeof walletAddress !== "string" || !isAddress(walletAddress))) ||
     typeof paymentPin !== "string" ||
-    !/^\d{6}$/.test(paymentPin)
+    (!/^\d{6}$/.test(paymentPin) && !paymentPin.startsWith("bpay."))
   ) {
     return NextResponse.json({ error: "Enter a different recipient or valid wallet address, and your 6-digit Payment PIN." }, { status: 400 });
   }
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  const paymentPinResult = await checkPaymentPin(request, user.id, paymentPin);
+  const paymentPinResult = await checkPaymentPin(request, user.id, paymentPin, { allowBiometricToken: true });
   if (!paymentPinResult.ok) {
     return NextResponse.json(
       {

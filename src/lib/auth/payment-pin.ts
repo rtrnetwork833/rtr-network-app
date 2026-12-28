@@ -1,4 +1,4 @@
-import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import {
   clearFailures,
@@ -10,6 +10,8 @@ import {
 } from "@/lib/auth/login-rate-limit";
 
 const HASH_BYTES = 64;
+const BIOMETRIC_TOKEN_PREFIX = "bpay.";
+const BIOMETRIC_TOKEN_TTL_MS = 90_000;
 
 export function hashPaymentPin(pin: string) {
   const salt = randomBytes(16);
@@ -42,6 +44,58 @@ export function createServiceRoleClient() {
   });
 }
 
+export function createBiometricPaymentToken(userId: string) {
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) throw new Error("Payment authorization signing is unavailable.");
+
+  const payload = Buffer.from(JSON.stringify({
+    userId,
+    expiresAt: Date.now() + BIOMETRIC_TOKEN_TTL_MS,
+    nonce: randomBytes(16).toString("base64url"),
+  })).toString("base64url");
+  const signature = createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${BIOMETRIC_TOKEN_PREFIX}${payload}.${signature}`;
+}
+
+export function isBiometricPaymentToken(token: string, userId: string) {
+  if (!token.startsWith(BIOMETRIC_TOKEN_PREFIX)) return false;
+
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) return false;
+
+  const [payload, signature] = token.slice(BIOMETRIC_TOKEN_PREFIX.length).split(".");
+  if (!payload || !signature) return false;
+  const expectedSignature = createHmac("sha256", secret).update(payload).digest();
+  let receivedSignature: Buffer;
+  try {
+    receivedSignature = Buffer.from(signature, "base64url");
+  } catch {
+    return false;
+  }
+  if (
+    receivedSignature.length !== expectedSignature.length ||
+    !timingSafeEqual(receivedSignature, expectedSignature)
+  ) {
+    return false;
+  }
+
+  try {
+    const decoded: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return (
+      typeof decoded === "object" &&
+      decoded !== null &&
+      "userId" in decoded &&
+      decoded.userId === userId &&
+      "expiresAt" in decoded &&
+      typeof decoded.expiresAt === "number" &&
+      decoded.expiresAt > Date.now() &&
+      decoded.expiresAt <= Date.now() + BIOMETRIC_TOKEN_TTL_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
 type PaymentPinCheck =
   | { ok: true }
   | {
@@ -55,20 +109,28 @@ export async function checkPaymentPin(
   request: Request,
   userId: string,
   pin: unknown,
+  options: { allowBiometricToken?: boolean } = {},
 ): Promise<PaymentPinCheck> {
-  if (typeof pin !== "string" || !/^\d{6}$/.test(pin)) {
+  const biometricTokenValid = Boolean(
+    options.allowBiometricToken &&
+    typeof pin === "string" &&
+    isBiometricPaymentToken(pin, userId),
+  );
+  if (!biometricTokenValid && (typeof pin !== "string" || !/^\d{6}$/.test(pin))) {
     return { ok: false, status: 400, error: "Enter your 6-digit Payment PIN." };
   }
 
   const key = clientKey(request, `payment-pin:${userId}`);
-  const remainingMs = lockoutRemainingMs(key);
-  if (remainingMs > 0) {
-    return {
-      ok: false,
-      status: 429,
-      error: "Too many incorrect Payment PIN attempts.",
-      retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
-    };
+  if (!biometricTokenValid) {
+    const remainingMs = lockoutRemainingMs(key);
+    if (remainingMs > 0) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Too many incorrect Payment PIN attempts.",
+        retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+      };
+    }
   }
 
   const serviceClient = createServiceRoleClient();
@@ -78,12 +140,20 @@ export async function checkPaymentPin(
 
   const { data, error } = await serviceClient
     .from("profiles")
-    .select("payment_pin_hash")
+    .select("payment_pin_hash, biometric_pay_enabled")
     .eq("id", userId)
     .maybeSingle();
   if (error) {
     console.error("Payment PIN profile lookup failed:", error);
     return { ok: false, status: 500, error: "Unable to verify your Payment PIN." };
+  }
+  if (biometricTokenValid) {
+    return typeof data?.payment_pin_hash === "string" && data.biometric_pay_enabled === true
+      ? { ok: true }
+      : { ok: false, status: 401, error: "Biometric payment authorization is no longer active." };
+  }
+  if (typeof pin !== "string") {
+    return { ok: false, status: 400, error: "Enter your 6-digit Payment PIN." };
   }
   if (typeof data?.payment_pin_hash !== "string") {
     return {

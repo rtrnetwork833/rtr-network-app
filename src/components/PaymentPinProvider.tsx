@@ -2,6 +2,9 @@
 
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import PaymentPinModal, { type PaymentPinMode } from "@/components/PaymentPinModal";
+import { createClient } from "@/lib/supabase/client";
+
+const supabase = createClient();
 
 type AuthorizedAction = (paymentPin: string) => Promise<void>;
 type PaymentPinContextValue = {
@@ -22,6 +25,8 @@ export default function PaymentPinProvider({ children }: { children: ReactNode }
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [credentialId, setCredentialId] = useState<string | null>(null);
 
   const requirePaymentPin = useCallback(async (action: AuthorizedAction) => {
     if (pendingAction.current || busy) return;
@@ -36,10 +41,17 @@ export default function PaymentPinProvider({ children }: { children: ReactNode }
         body: JSON.stringify({ action: "status" }),
         cache: "no-store",
       });
-      const body = await response.json() as { hasPaymentPin?: boolean; error?: string };
+      const body = await response.json() as {
+        hasPaymentPin?: boolean;
+        biometricPayEnabled?: boolean;
+        credentialId?: string | null;
+        error?: string;
+      };
       if (!response.ok || typeof body.hasPaymentPin !== "boolean") {
         throw new Error(body.error || "Unable to load Payment PIN status.");
       }
+      setBiometricEnabled(body.biometricPayEnabled === true && typeof body.credentialId === "string");
+      setCredentialId(typeof body.credentialId === "string" ? body.credentialId : null);
       setMode(body.hasPaymentPin ? "verify" : "setup");
     } catch (statusError) {
       setError(statusError instanceof Error ? statusError.message : "Unable to load Payment PIN status.");
@@ -81,6 +93,63 @@ export default function PaymentPinProvider({ children }: { children: ReactNode }
     }
   }, [mode]);
 
+  const verifyBiometric = useCallback(async () => {
+    if (busy || !credentialId || !pendingAction.current) return;
+    if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) {
+      setError("This browser does not support device biometrics.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const { data: options, error: optionsError } = await supabase.auth.passkey.startAuthentication();
+      if (optionsError) throw optionsError;
+      if (!options) throw new Error("The passkey service returned no authentication options.");
+      const allowedCredentials = options.options.allowCredentials?.filter(
+        (credential) => credential.id === credentialId,
+      );
+      if (!allowedCredentials?.length) {
+        throw new Error("The registered biometric credential is unavailable. Use your Payment PIN instead.");
+      }
+      const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON({
+        challenge: options.options.challenge,
+        timeout: options.options.timeout,
+        rpId: options.options.rpId,
+        allowCredentials: allowedCredentials,
+        userVerification: "required",
+      });
+      publicKey.userVerification = "required";
+      const credential = await navigator.credentials.get({ publicKey });
+      if (!(credential instanceof PublicKeyCredential)) {
+        throw new Error("Biometric verification was cancelled. Enter your Payment PIN to continue.");
+      }
+
+      const response = await fetch("/api/auth/verify-payment-biometric", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challengeId: options.challenge_id,
+          credential: credential.toJSON(),
+        }),
+        cache: "no-store",
+      });
+      const body = await response.json() as { authorizationToken?: string; error?: string };
+      if (!response.ok || typeof body.authorizationToken !== "string") {
+        throw new Error(body.error || "Unable to verify device biometrics.");
+      }
+
+      const action = pendingAction.current;
+      pendingAction.current = null;
+      setOpen(false);
+      if (action) await action(body.authorizationToken);
+    } catch (biometricError) {
+      setError(biometricError instanceof Error ? biometricError.message : "Unable to verify device biometrics.");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, credentialId]);
+
   const close = useCallback(() => {
     if (busy) return;
     pendingAction.current = null;
@@ -96,7 +165,9 @@ export default function PaymentPinProvider({ children }: { children: ReactNode }
           mode={mode}
           busy={busy}
           error={error}
+          biometricEnabled={mode === "verify" && biometricEnabled}
           onClose={close}
+          onBiometricVerify={() => void verifyBiometric()}
           onSubmit={(pin, confirmation) => void submitPin(pin, confirmation)}
         />
       )}

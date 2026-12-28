@@ -1875,6 +1875,8 @@ function AuthOverlay() {
   const [fullName, setFullName] = useState("");
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
+  const [paymentPin, setPaymentPin] = useState("");
+  const [confirmPaymentPin, setConfirmPaymentPin] = useState("");
   const [signupVerification, setSignupVerification] = useState(false);
   const [recoveryVerification, setRecoveryVerification] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -1944,6 +1946,7 @@ function AuthOverlay() {
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
   const pinsMatch = pinIsValid && pinState === confirmPin;
+  const paymentPinsMatch = /^\d{6}$/.test(paymentPin) && paymentPin === confirmPaymentPin;
   const canActivateSignup = enteredToken.length === 6 && isConnected && Boolean(address);
 
   // Load last logged in email on mount
@@ -2171,6 +2174,10 @@ function AuthOverlay() {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    if (mode === "signup" && (!/^\d{6}$/.test(paymentPin) || !paymentPinsMatch)) {
+      setMessage("Enter and confirm a matching 6-digit Payment PIN.");
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -2216,6 +2223,16 @@ function AuthOverlay() {
       if (turnstileSiteKey && !activeCaptchaToken) {
         setMessage("Security verification timed out. Please try again.");
         resetCaptcha();
+        return;
+      }
+      const paymentPinHashResponse = await fetchWithTimeout("/api/auth/hash-signup-payment-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: paymentPin }),
+      });
+      const paymentPinHashBody = await paymentPinHashResponse.json() as { paymentPinHash?: string; error?: string };
+      if (!paymentPinHashResponse.ok || typeof paymentPinHashBody.paymentPinHash !== "string") {
+        setMessage(paymentPinHashBody.error || "Unable to secure your Payment PIN. Please try again.");
         return;
       }
       const result = await supabase.auth.signUp({
@@ -2273,6 +2290,7 @@ function AuthOverlay() {
         rtr_account_number: normalizedPhone.replace(/^0+/, ""),
         date_of_birth: dateOfBirth,
         preferred_language: language,
+        payment_pin_hash: paymentPinHashBody.paymentPinHash,
         referral_code: generateReferralCode(),
         ...(referredById ? { referred_by: referredById } : {}),
       }, { onConflict: "id" });
@@ -2285,6 +2303,10 @@ function AuthOverlay() {
         setMessage("Your account was created, but your profile could not be saved. Please contact support.");
         return;
       }
+      setPinState("");
+      setConfirmPin("");
+      setPaymentPin("");
+      setConfirmPaymentPin("");
       setResendSeconds(60);
       setSignupVerification(true);
     } catch {
@@ -2469,7 +2491,7 @@ function AuthOverlay() {
 
   const isSignup = mode === "signup";
   const isRecovery = mode === "recovery";
-  const canSubmit = Boolean(email.trim()) && (isSignup ? Boolean(fullName.trim() && dateOfBirth && pinsMatch && signupPhone.length >= 7 && signupPhone.length <= 15) : Boolean(dateOfBirth));
+  const canSubmit = Boolean(email.trim()) && (isSignup ? Boolean(fullName.trim() && dateOfBirth && pinsMatch && paymentPinsMatch && signupPhone.length >= 7 && signupPhone.length <= 15) : Boolean(dateOfBirth));
 
   return (
     <main className="app-shell auth-shell">
@@ -2510,6 +2532,13 @@ function AuthOverlay() {
             <label>{t("Create 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={pinState} onChange={(event) => setPinState(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             <label>{t("Confirm 6-digit PIN")}<div className="pin-input-wrap"><input type="password" value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" /></div></label>
             {confirmPin && !pinsMatch && <div className="pin-error" role="alert">{t("PINs must match and contain exactly 6 digits.")}</div>}
+            <div className="signup-payment-pin-section">
+              <strong>{t("Payment Security")}</strong>
+              <label>{t("Create 6-Digit Payment PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+              <label>{t("Confirm 6-Digit Payment PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={confirmPaymentPin} onChange={(event) => setConfirmPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+              {confirmPaymentPin && !paymentPinsMatch && <div className="pin-error" role="alert">{t("Payment PINs must match and contain exactly 6 digits.")}</div>}
+              <p>{t("Used to authorize transfers, withdrawals, upgrades, and trades (must differ from or protect your transactions).")}</p>
+            </div>
             <label>{t("Referral Code (Optional)")}<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">{t("Referral applied from your invite link.")}</div>}
             {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render", appearance: "execute" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
