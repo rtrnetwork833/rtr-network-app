@@ -149,6 +149,8 @@ export default function AccountSettings({
   const [paymentPinCurrent, setPaymentPinCurrent] = useState("");
   const [paymentPinNew, setPaymentPinNew] = useState("");
   const [paymentPinConfirm, setPaymentPinConfirm] = useState("");
+  const [paymentRecoveryEmailCode, setPaymentRecoveryEmailCode] = useState("");
+  const [paymentRecoveryCodeSent, setPaymentRecoveryCodeSent] = useState(false);
   const [paymentRecoveryLoginPin, setPaymentRecoveryLoginPin] = useState("");
   const [paymentRecoveryNewPin, setPaymentRecoveryNewPin] = useState("");
   const [paymentRecoveryConfirmPin, setPaymentRecoveryConfirmPin] = useState("");
@@ -726,6 +728,8 @@ export default function AccountSettings({
           (factor) => factor.factor_type === "totp" && factor.status === "verified",
         ),
       );
+      setPaymentRecoveryEmailCode("");
+      setPaymentRecoveryCodeSent(false);
       setPaymentRecoveryLoginPin("");
       setPaymentRecoveryNewPin("");
       setPaymentRecoveryConfirmPin("");
@@ -738,9 +742,35 @@ export default function AccountSettings({
     }
   }
 
+  async function sendPaymentPinRecoveryCode() {
+    if (busy) return;
+    const recoveryEmail = profile?.email?.trim().toLowerCase() || email?.trim().toLowerCase() || "";
+    if (!recoveryEmail) {
+      setMessage("A verified account email is required.");
+      return;
+    }
+
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: recoveryEmail,
+        options: { shouldCreateUser: false },
+      });
+      if (error) throw error;
+      setPaymentRecoveryCodeSent(true);
+      setMessage(`A verification code was sent to ${recoveryEmail}.`);
+    } catch (recoveryError) {
+      setMessage(recoveryError instanceof Error ? recoveryError.message : "Unable to send an email verification code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function resetPaymentPin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
+      !/^\d{6}$/.test(paymentRecoveryEmailCode) ||
       !/^\d{6}$/.test(paymentRecoveryLoginPin) ||
       !/^\d{6}$/.test(paymentRecoveryNewPin) ||
       paymentRecoveryNewPin !== paymentRecoveryConfirmPin ||
@@ -756,6 +786,7 @@ export default function AccountSettings({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          emailCode: paymentRecoveryEmailCode,
           loginPin: paymentRecoveryLoginPin,
           pin: paymentRecoveryNewPin,
           confirmation: paymentRecoveryConfirmPin,
@@ -766,7 +797,10 @@ export default function AccountSettings({
       if (!response.ok) {
         throw new Error(await readResponseError(response, "Unable to reset your Payment PIN."));
       }
+      setProfile((current) => current ? { ...current, hasPaymentPin: true } : current);
       setPaymentRecoveryLoginPin("");
+      setPaymentRecoveryEmailCode("");
+      setPaymentRecoveryCodeSent(false);
       setPaymentRecoveryNewPin("");
       setPaymentRecoveryConfirmPin("");
       setPaymentRecoveryTotpCode("");
@@ -1039,64 +1073,6 @@ export default function AccountSettings({
   }
 
   function renderPaymentSettings() {
-    if (securitySubView === "change_payment_pin") {
-      return (
-        <div className="settings-detail-content">
-          {renderPaymentPinForm(profile?.hasPaymentPin === true)}
-        </div>
-      );
-    }
-
-    if (securitySubView === "forgot_payment_pin") {
-      return (
-        <div className="settings-detail-content">
-          <div className="settings-security-status">
-            <ShieldCheck size={20} />
-            <div>
-              <strong>{t("Verify account ownership")}</strong>
-              <span>{t("Enter your Login PIN and authenticator code to reset your Payment PIN.")}</span>
-            </div>
-          </div>
-          <form className="settings-form" onSubmit={(event) => void resetPaymentPin(event)}>
-            <label>{t("6-Digit Login PIN")}
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="current-password"
-                maxLength={6}
-                value={paymentRecoveryLoginPin}
-                onChange={(event) => setPaymentRecoveryLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                required
-              />
-            </label>
-            {paymentRecoveryRequiresTotp && (
-              <label>{t("Authenticator Verification Code")}
-                <input
-                  type="text"
-                  className="settings-totp-code-input"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={paymentRecoveryTotpCode}
-                  onChange={(event) => setPaymentRecoveryTotpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                  required
-                />
-              </label>
-            )}
-            <label>{t("New 6-Digit Payment PIN")}
-              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryNewPin} onChange={(event) => setPaymentRecoveryNewPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
-            </label>
-            <label>{t("Confirm New 6-Digit Payment PIN")}
-              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryConfirmPin} onChange={(event) => setPaymentRecoveryConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
-            </label>
-            <button className="settings-primary-button" type="submit" disabled={busy}>
-              {busy ? t("Verifying...") : t("Reset Payment PIN")}
-            </button>
-          </form>
-        </div>
-      );
-    }
-
     return (
       <div className="settings-detail-content">
         <div className="settings-hub-options">
@@ -1138,6 +1114,74 @@ export default function AccountSettings({
             </button>
           </div>
         </div>
+        {securitySubView === "change_payment_pin" && (
+          <div className="settings-detail-content">
+            {renderPaymentPinForm(profile?.hasPaymentPin === true)}
+          </div>
+        )}
+        {securitySubView === "forgot_payment_pin" && (
+          <div className="settings-detail-content">
+            <form className="settings-form" onSubmit={(event) => void resetPaymentPin(event)}>
+              <div className="settings-email-code-field">
+                <label htmlFor="payment-recovery-email-code">{t("Email Verification Code")}</label>
+                <div className="settings-email-code-row">
+                  <input
+                    id="payment-recovery-email-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={paymentRecoveryEmailCode}
+                    onChange={(event) => setPaymentRecoveryEmailCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                  <button
+                    className="settings-secondary-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void sendPaymentPinRecoveryCode()}
+                  >
+                    {paymentRecoveryCodeSent ? t("Resend Code") : t("Send Code")}
+                  </button>
+                </div>
+              </div>
+              <label>{t("6-Digit Login PIN")}
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="current-password"
+                  maxLength={6}
+                  value={paymentRecoveryLoginPin}
+                  onChange={(event) => setPaymentRecoveryLoginPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  required
+                />
+              </label>
+              {paymentRecoveryRequiresTotp && (
+                <label>{t("Authenticator Verification Code")}
+                  <input
+                    type="text"
+                    className="settings-totp-code-input"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={paymentRecoveryTotpCode}
+                    onChange={(event) => setPaymentRecoveryTotpCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                </label>
+              )}
+              <label>{t("New 6-Digit Payment PIN")}
+                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryNewPin} onChange={(event) => setPaymentRecoveryNewPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+              </label>
+              <label>{t("Confirm New 6-Digit Payment PIN")}
+                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={paymentRecoveryConfirmPin} onChange={(event) => setPaymentRecoveryConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+              </label>
+              <button className="settings-primary-button" type="submit" disabled={busy || !paymentRecoveryCodeSent}>
+                {busy ? t("Verifying...") : t("Reset Payment PIN")}
+              </button>
+            </form>
+          </div>
+        )}
       </div>
     );
   }

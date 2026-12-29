@@ -58,7 +58,7 @@ import SendRtrModal from "@/components/SendRtrModal";
 import AccountSettingsScreen from "@/components/AccountSettings";
 import { usePaymentPin } from "@/components/PaymentPinProvider";
 import LanguagePickerModal from "@/components/LanguagePickerModal";
-import { getNativeLanguageName, LANGUAGE_OPTIONS } from "@/lib/languages";
+import { LANGUAGE_OPTIONS } from "@/lib/languages";
 import { useTranslation } from "@/context/LanguageContext";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
@@ -1898,6 +1898,16 @@ function AuthOverlay() {
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
+  const languagePickerModal = languagePickerOpen ? (
+    <LanguagePickerModal
+      selectedLanguage={language}
+      onClose={() => setLanguagePickerOpen(false)}
+      onSelect={(nextLanguage) => {
+        void setLanguage(nextLanguage, false);
+        setLanguagePickerOpen(false);
+      }}
+    />
+  ) : null;
 
   // Live MM:SS lockout countdown — ticks once per second and auto-unlocks
   // (clears the banner and refocuses the PIN field) at zero.
@@ -2416,8 +2426,20 @@ function AuthOverlay() {
   if (mode === "login") return (
     <main className="app-shell auth-shell">
       <div className="auth-panel login-panel">
+        <header className="auth-topbar">
+          <img className="auth-topbar-logo" src="/logo.png" alt="RTR Network" />
+          <button
+            className="auth-language-pill"
+            type="button"
+            onClick={() => setLanguagePickerOpen(true)}
+            aria-label={t("Choose a language")}
+          >
+            <Globe2 size={15} />
+            <span>{selectedLanguage.englishName}</span>
+            <ChevronRight size={14} />
+          </button>
+        </header>
         <div className="auth-identity login-auth-identity">
-          <img className="auth-logo" src="/logo.png" alt="RTR Network shield" />
           <strong data-no-translate>{profilePreview?.full_name?.trim() || "RTR Network member"}</strong>
           <span className="auth-identity-subtitle">{t("Secure node access")}</span>
           <span className="eyebrow">{t("SECURE NODE PLATFORM")}</span>
@@ -2486,6 +2508,7 @@ function AuthOverlay() {
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>{t("Forgot your PIN?")}</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>{t("Need an account? Sign up")}</button>
       </div>
+      {languagePickerModal}
     </main>
   );
 
@@ -2496,7 +2519,19 @@ function AuthOverlay() {
   return (
     <main className="app-shell auth-shell">
       <div className="auth-panel">
-        <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
+        <header className="auth-topbar">
+          <img className="auth-topbar-logo" src="/logo.png" alt="RTR Network" />
+          <button
+            className="auth-language-pill"
+            type="button"
+            onClick={() => setLanguagePickerOpen(true)}
+            aria-label={t("Choose a language")}
+          >
+            <Globe2 size={15} />
+            <span>{selectedLanguage.englishName}</span>
+            <ChevronRight size={14} />
+          </button>
+        </header>
         <span className="eyebrow">{t("SECURE NODE PLATFORM")}</span>
         <h1>{t(isRecovery ? "Recover your account" : "Create your account")}</h1>
         <p>{isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard."}</p>
@@ -2511,16 +2546,6 @@ function AuthOverlay() {
             onPhoneChange={setSignupPhone}
             helperNote="Your phone number is also your unique RTR Account Number for instant transfers."
           />}
-          {isSignup && (
-            <button className="preferred-language-card" type="button" onClick={() => setLanguagePickerOpen(true)}>
-              <span className="preferred-language-icon"><Globe2 size={19} /></span>
-              <span className="preferred-language-copy">
-                <strong>{t("Preferred Language")}</strong>
-                <small>{getNativeLanguageName(selectedLanguage)} · {selectedLanguage.englishName}</small>
-              </span>
-              <ChevronRight size={17} />
-            </button>
-          )}
           <label className="date-field">{t("Date of birth")}
             <div className="date-input-wrap">
               <input type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} required />
@@ -2561,17 +2586,8 @@ function AuthOverlay() {
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isSignup && !captchaToken && turnstileSiteKey ? t("Verifying security...") : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
-        {isSignup && languagePickerOpen && (
-          <LanguagePickerModal
-            selectedLanguage={language}
-            onClose={() => setLanguagePickerOpen(false)}
-            onSelect={(nextLanguage) => {
-              void setLanguage(nextLanguage, false);
-              setLanguagePickerOpen(false);
-            }}
-          />
-        )}
       </div>
+      {languagePickerModal}
     </main>
   );
 }
