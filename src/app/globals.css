@@ -154,12 +154,14 @@ button { font: inherit; }
 .settings-hub-card:active { transform: scale(.99); }
 .settings-hub-card:disabled { cursor: wait; opacity: .65; }
 .settings-hub-card > svg { color: #60A5FA; }
-.settings-biometric-option { grid-template-columns: 38px minmax(0, 1fr) 42px; cursor: default; }
+.settings-biometric-option { grid-template-columns: 38px minmax(0, 1fr) 62px; cursor: default; }
 .settings-biometric-option:hover { background: #0D1B33; border-color: #1E3A6E; }
-.settings-toggle { position: relative; width: 42px; height: 24px; padding: 3px; background: #13264A; border: 1px solid #31527F; border-radius: 999px; cursor: pointer; transition: background .16s ease, border-color .16s ease; }
-.settings-toggle > span { display: block; width: 16px; height: 16px; background: #CBD5E1; border-radius: 50%; transition: transform .16s ease, background .16s ease; }
+.settings-toggle { position: relative; width: 62px; height: 27px; padding: 4px; background: #13264A; border: 1px solid #31527F; border-radius: 999px; cursor: pointer; transition: background .16s ease, border-color .16s ease; }
+.settings-toggle-thumb { position: absolute; top: 4px; left: 4px; width: 17px; height: 17px; background: #CBD5E1; border-radius: 50%; transition: transform .16s ease, background .16s ease; }
+.settings-toggle-label { position: absolute; top: 0; right: 7px; height: 100%; display: flex; align-items: center; color: #CBD5E1; font-size: 8px; font-weight: 800; letter-spacing: .03em; }
 .settings-toggle[aria-checked="true"] { background: #2563EB; border-color: #3B82F6; }
-.settings-toggle[aria-checked="true"] > span { background: #FFFFFF; transform: translateX(17px); }
+.settings-toggle[aria-checked="true"] .settings-toggle-thumb { background: #FFFFFF; transform: translateX(35px); }
+.settings-toggle[aria-checked="true"] .settings-toggle-label { right: auto; left: 7px; color: #FFFFFF; }
 .settings-toggle:focus-visible { outline: 2px solid #60A5FA; outline-offset: 3px; }
 .settings-toggle:disabled { cursor: wait; opacity: .6; }
 .settings-hub-icon { width: 36px; height: 36px; display: grid; place-items: center; color: #60A5FA; background: rgba(37, 99, 235, .16); border: 1px solid rgba(59, 130, 246, .24); border-radius: 10px; }

@@ -2537,7 +2537,6 @@ function AuthOverlay() {
               <label>{t("Create 6-Digit Payment PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={paymentPin} onChange={(event) => setPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
               <label>{t("Confirm 6-Digit Payment PIN")}<input type="password" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" autoComplete="new-password" value={confirmPaymentPin} onChange={(event) => setConfirmPaymentPin(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
               {confirmPaymentPin && !paymentPinsMatch && <div className="pin-error" role="alert">{t("Payment PINs must match and contain exactly 6 digits.")}</div>}
-              <p>{t("Used to authorize transfers, withdrawals, upgrades, and trades (must differ from or protect your transactions).")}</p>
             </div>
             <label>{t("Referral Code (Optional)")}<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">{t("Referral applied from your invite link.")}</div>}

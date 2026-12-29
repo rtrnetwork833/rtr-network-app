@@ -1039,30 +1039,10 @@ export default function AccountSettings({
   }
 
   function renderPaymentSettings() {
-    if (!profile?.hasPaymentPin) {
-      return (
-        <div className="settings-detail-content">
-          <div className="settings-security-status">
-            <LockKeyhole size={20} />
-            <div>
-              <strong>{t("Payment PIN not set")}</strong>
-              <span>{t("Protect sensitive account actions with a separate 6-digit PIN.")}</span>
-            </div>
-          </div>
-          <div className="settings-protection-card">
-            <ShieldCheck size={18} />
-            <p>{t("Your Payment PIN protects Send, Withdraw, Upgrades, Trading, Game, and Portfolio actions.")}</p>
-          </div>
-          {renderPaymentPinForm(false)}
-        </div>
-      );
-    }
-
     if (securitySubView === "change_payment_pin") {
       return (
         <div className="settings-detail-content">
-          <p className="settings-muted">{t("Verify your current Payment PIN, then set and confirm a new one.")}</p>
-          {renderPaymentPinForm(true)}
+          {renderPaymentPinForm(profile?.hasPaymentPin === true)}
         </div>
       );
     }
@@ -1121,8 +1101,10 @@ export default function AccountSettings({
       <div className="settings-detail-content">
         <div className="settings-hub-options">
           {renderSecurityHubCard(
-            "Change Payment PIN",
-            "Verify your current Payment PIN and choose a new one.",
+            profile?.hasPaymentPin ? "Change Payment PIN" : "Create Payment PIN",
+            profile?.hasPaymentPin
+              ? "Verify your current Payment PIN and choose a new one."
+              : "Create a 6-digit Payment PIN.",
             KeyRound,
             () => {
               setPaymentPinCurrent("");
@@ -1141,7 +1123,6 @@ export default function AccountSettings({
             <span className="settings-hub-icon"><Fingerprint size={19} /></span>
             <span className="settings-hub-copy">
               <strong>{t("Pay with Fingerprint / Face ID")}</strong>
-              <small>{t("Use device biometrics to authorize payments, with your Payment PIN as fallback.")}</small>
             </span>
             <button
               className="settings-toggle"
@@ -1152,7 +1133,8 @@ export default function AccountSettings({
               disabled={busy || mfaLoading}
               onClick={() => void togglePaymentBiometrics()}
             >
-              <span />
+              <span className="settings-toggle-thumb" />
+              <span className="settings-toggle-label">{biometricPayEnabled ? "ON" : "OFF"}</span>
             </button>
           </div>
         </div>

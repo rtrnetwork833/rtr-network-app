@@ -66,18 +66,6 @@ export async function POST(request: Request) {
   if (!serviceClient) {
     return NextResponse.json({ error: "Payment PIN recovery is unavailable." }, { status: 503 });
   }
-  const { data: profile, error: profileError } = await serviceClient
-    .from("profiles")
-    .select("payment_pin_hash")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError) {
-    console.error("Payment PIN recovery profile lookup failed:", profileError);
-    return NextResponse.json({ error: "Unable to verify your Payment PIN status." }, { status: 500 });
-  }
-  if (typeof profile?.payment_pin_hash !== "string") {
-    return NextResponse.json({ error: "Create a Payment PIN before using recovery." }, { status: 409 });
-  }
   if (!user.email) {
     return NextResponse.json({ error: "A verified account email is required." }, { status: 400 });
   }
