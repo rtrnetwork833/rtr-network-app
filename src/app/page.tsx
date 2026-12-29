@@ -58,6 +58,8 @@ import SendRtrModal from "@/components/SendRtrModal";
 import AccountSettingsScreen from "@/components/AccountSettings";
 import { usePaymentPin } from "@/components/PaymentPinProvider";
 import LanguagePickerModal from "@/components/LanguagePickerModal";
+import OfficialDocumentContent from "@/components/OfficialDocumentContent";
+import { getOfficialDocumentTitle, type OfficialDocumentKey } from "@/lib/official-documents";
 import { LANGUAGE_OPTIONS } from "@/lib/languages";
 import { useTranslation } from "@/context/LanguageContext";
 
@@ -1886,6 +1888,7 @@ function AuthOverlay() {
   const [referralLocked, setReferralLocked] = useState(false);
   const [showDobInfo, setShowDobInfo] = useState(false);
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const [legalDocument, setLegalDocument] = useState<OfficialDocumentKey | null>(null);
   const [emailVisible, setEmailVisible] = useState(true);
   const [authPreferencesReady, setAuthPreferencesReady] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1897,6 +1900,28 @@ function AuthOverlay() {
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
+  const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
+    { key: "terms", label: "Terms of Service" },
+    { key: "privacy", label: "Privacy Policy" },
+    { key: "risk", label: "Risk Disclosure" },
+  ];
+  const authLegalLinks = (
+    <nav className="auth-legal-links" aria-label="Legal documents">
+      {authLegalDocuments.map(({ key, label }) => (
+        <a
+          href={`#${key}`}
+          key={key}
+          onClick={(event) => {
+            event.preventDefault();
+            setLegalDocument(key);
+            window.scrollTo(0, 0);
+          }}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
   const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
   const languagePickerModal = languagePickerOpen ? (
     <LanguagePickerModal
@@ -2360,6 +2385,23 @@ function AuthOverlay() {
 
   if (!authPreferencesReady) return null;
 
+  if (legalDocument) return (
+    <main className="app-shell official-document-shell">
+      <header className="official-document-header">
+        <button
+          type="button"
+          className="official-document-back"
+          aria-label={mode === "login" ? t("Back to sign in") : t("Back to sign up")}
+          onClick={() => setLegalDocument(null)}
+        >
+          <span aria-hidden="true">←</span>
+        </button>
+        <strong>{getOfficialDocumentTitle(legalDocument)}</strong>
+      </header>
+      <OfficialDocumentContent documentKey={legalDocument} />
+    </main>
+  );
+
   if (mode === "recovery" && recoveryVerification) return (
     <main className="app-shell auth-shell">
       <div className="auth-panel">
@@ -2507,6 +2549,7 @@ function AuthOverlay() {
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>{t("Forgot your PIN?")}</button>
         <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>{t("Need an account? Sign up")}</button>
+        {authLegalLinks}
       </div>
       {languagePickerModal}
     </main>
@@ -2583,6 +2626,7 @@ function AuthOverlay() {
             </span>
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
+          {isSignup && authLegalLinks}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isSignup && !captchaToken && turnstileSiteKey ? t("Verifying security...") : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>

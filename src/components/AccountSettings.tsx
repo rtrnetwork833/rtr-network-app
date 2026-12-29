@@ -26,6 +26,7 @@ import { createClient } from "@/lib/supabase/client";
 import LanguagePickerModal from "@/components/LanguagePickerModal";
 import { INVALID_TOTP_CODE_MESSAGE } from "@/lib/auth/totp";
 import type { PreferredLanguage } from "@/lib/languages";
+import OfficialDocumentContent from "@/components/OfficialDocumentContent";
 import { useTranslation } from "@/context/LanguageContext";
 
 const supabase = createClient();
@@ -70,6 +71,8 @@ type SettingsAction =
   | "whitepaper"
   | "roadmap"
   | "privacy"
+  | "terms"
+  | "risk"
   | "about"
   | "contact";
 type MfaFactor = { id: string; factor_type: string; status: string; friendly_name?: string };
@@ -859,6 +862,8 @@ export default function AccountSettings({
     ["roadmap", "Read Roadmap", Route],
     ["privacy", "Privacy Policy", ShieldCheck],
     ["about", "About Us", Globe2],
+    ["terms", "Terms of Service", ShieldCheck],
+    ["risk", "Risk Disclosure", ShieldCheck],
     ["contact", "Contact Us", MessageCircle],
     ["sign_out", "Sign out", LogOut],
   ];
@@ -869,9 +874,11 @@ export default function AccountSettings({
     login_settings: "Login Settings",
     payment_settings: "Payment Settings",
     language: "Change Your Language",
-    whitepaper: "RTR Network Whitepaper",
-    roadmap: "RTR Network Roadmap",
-    privacy: "Privacy Policy",
+    whitepaper: "RTR Network Protocol Whitepaper",
+    roadmap: "RTR Network Strategic Roadmap",
+    privacy: "RTR Network Privacy Policy",
+    terms: "Terms of Service",
+    risk: "Risk Disclosure",
     about: "About RTR Network",
     contact: "Support & Contact",
   };
@@ -1419,55 +1426,17 @@ export default function AccountSettings({
           </div>
         );
       case "whitepaper":
-        return (
-          <article className="settings-reader">
-            <span className="eyebrow">RTR NETWORK · OVERVIEW</span>
-            <h2>Account and Ecosystem Overview</h2>
-            <p>RTR Network brings account access, node-plan activation, RTR balance tracking, account-to-account transfers, and wallet tools together in one interface.</p>
-            <h3>Utility nodes</h3>
-            <p>The app presents node booster tiers with configured rates and time windows. Activations and the displayed balance are managed through the application’s Supabase-backed account records.</p>
-            <h3>RTR transfers</h3>
-            <p>Eligible accounts can send RTR to another registered account or submit a wallet withdrawal request. Account transfers are confirmed by the platform and shown in the transaction history.</p>
-            <h3>Wallet tools</h3>
-            <p>The portfolio includes non-custodial wallet connectivity, asset discovery, swap routing, and transaction history. On-chain actions require confirmation in the connected wallet.</p>
-            <p className="settings-draft-note">This reader summarizes current app features and is not an audited technical specification or investment document.</p>
-          </article>
-        );
+        return <OfficialDocumentContent documentKey="whitepaper" />;
       case "roadmap":
-        return (
-          <div className="settings-detail-content">
-            <p className="settings-muted">Milestone themes; no delivery dates or guarantees are stated.</p>
-            <ol className="settings-roadmap">
-              <li><strong>Phase 1 · Account foundation</strong><span>Authentication, profiles, node-plan activation, and balance visibility.</span></li>
-              <li><strong>Phase 2 · Secure RTR utility</strong><span>Payment PIN security, account transfers, withdrawal requests, and activity receipts.</span></li>
-              <li><strong>Phase 3 · Wallet and portfolio</strong><span>Wallet connectivity, asset views, swap routing, and transaction history.</span></li>
-              <li><strong>Phase 4 · Ecosystem expansion</strong><span>Continue improving account security and expand utility experiences as the product evolves.</span></li>
-            </ol>
-          </div>
-        );
+        return <OfficialDocumentContent documentKey="roadmap" />;
       case "privacy":
-        return (
-          <div className="settings-detail-content settings-privacy-notice">
-            <ShieldCheck size={24} />
-            <h3>Privacy Policy not published</h3>
-            <p>An approved Privacy Policy has not been supplied for this app. We have not invented legal terms. Contact support for assistance.</p>
-            <a href={`mailto:${SUPPORT_EMAIL}`}><Mail size={16} />{SUPPORT_EMAIL}</a>
-          </div>
-        );
+        return <OfficialDocumentContent documentKey="privacy" />;
+      case "terms":
+        return <OfficialDocumentContent documentKey="terms" />;
+      case "risk":
+        return <OfficialDocumentContent documentKey="risk" />;
       case "about":
-        return (
-          <article className="settings-reader">
-            <span className="eyebrow">ABOUT</span>
-            <h2>RTR Network</h2>
-            <p>RTR Network is a digital account and utility platform centered on RTR balances, node-plan controls, peer transfers, and wallet-based ecosystem tools.</p>
-            <h3>Mission</h3>
-            <p>Make the account’s RTR activity and available utility tools easy to access, understand, and manage from one mobile-first experience.</p>
-            <h3>Utility nodes</h3>
-            <p>Node plans are represented in the app as time-bounded activations with the rates shown in the Upgrades area. Account activity is displayed in the dashboard.</p>
-            <h3>Ecosystem vision</h3>
-            <p>Continue building a connected experience across account security, RTR transfers, wallet tools, and community tasks.</p>
-          </article>
-        );
+        return <OfficialDocumentContent documentKey="about" />;
       case "contact":
         return (
           <div className="settings-detail-content">
