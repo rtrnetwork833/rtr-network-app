@@ -52,11 +52,14 @@ function totpQrImageSource(qrCode: string) {
 }
 
 type SettingsProfile = {
+  id: string;
   full_name: string | null;
   email: string | null;
   phone_e164: string | null;
   rtr_account_number: string | null;
   avatar_url: string | null;
+  wallet_address: string | null;
+  solana_address: string | null;
   preferred_language: string;
   hasPaymentPin: boolean;
   hasWebAuthnCredential: boolean;
@@ -178,6 +181,7 @@ export default function AccountSettings({
         if (!response.ok) throw new Error(await readResponseError(response, "Unable to load account settings."));
         const body = await response.json() as { profile?: SettingsProfile | null };
         if (!body.profile) throw new Error("Your profile settings are unavailable.");
+        if (body.profile.id !== userId) throw new Error("The returned profile does not match your active account.");
         if (!active) return;
         setProfile(body.profile);
       })

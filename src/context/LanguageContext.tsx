@@ -158,30 +158,19 @@ function isProtectedTextNode(node: Text) {
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<PreferredLanguage>("English");
   const [translationRevision, setTranslationRevision] = useState(0);
-  const localPreferenceRef = useRef<PreferredLanguage | null>(null);
+  const profileSyncRequestRef = useRef(0);
   const originalTextByNode = useRef(new WeakMap<Text, string>());
   const translatedTextByNode = useRef(new WeakMap<Text, string>());
   const scanDomRef = useRef<() => void>(() => {});
 
   const applyLanguage = useCallback((nextLanguage: PreferredLanguage) => {
-    localPreferenceRef.current = nextLanguage;
     loadTranslationCache(nextLanguage);
     setLanguageState(nextLanguage);
     applyCachedLanguage(nextLanguage);
   }, []);
 
-  const syncLanguageFromProfile = useCallback(async (accessToken: string) => {
-    const hasLocalPreference = () => {
-      if (localPreferenceRef.current !== null) return true;
-      try {
-        return localStorage.getItem(LANGUAGE_STORAGE_KEY) !== null;
-      } catch (error) {
-        console.error("Unable to read the locally saved language preference:", error);
-        return true;
-      }
-    };
-    if (hasLocalPreference()) return;
-
+  const syncLanguageFromProfile = useCallback(async (accessToken: string, userId: string) => {
+    const requestId = ++profileSyncRequestRef.current;
     const response = await fetch("/api/profile/settings", {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
@@ -191,13 +180,28 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       return;
     }
     const body = await response.json() as { profile?: { preferred_language?: string | null } | null };
-    if (hasLocalPreference()) return;
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (
+      requestId !== profileSyncRequestRef.current ||
+      sessionData.session?.user.id !== userId
+    ) return;
     const preferredLanguage = normalizePreferredLanguage(body.profile?.preferred_language);
     applyLanguage(preferredLanguage);
   }, [applyLanguage]);
 
   useEffect(() => {
     let active = true;
+    const resetLanguage = () => {
+      profileSyncRequestRef.current += 1;
+      setLanguageState("English");
+      applyLanguageToDocument("English");
+      try {
+        localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+      } catch (error) {
+        console.error("Unable to clear the previous account's language preference:", error);
+      }
+    };
     try {
       const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
       if (savedLanguage !== null) {
@@ -205,7 +209,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         if (!savedLanguage || (preferredLanguage === "English" && savedLanguage !== "English")) {
           localStorage.removeItem(LANGUAGE_STORAGE_KEY);
         } else {
-          localPreferenceRef.current = preferredLanguage;
           loadTranslationCache(preferredLanguage);
           applyLanguageToDocument(preferredLanguage);
           window.setTimeout(() => {
@@ -217,10 +220,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       console.error("Unable to load saved language preferences:", error);
     }
 
-    const syncFromSession = async (accessToken?: string) => {
-      if (!accessToken) return;
+    const syncFromSession = async (accessToken: string | undefined, userId: string | undefined) => {
+      if (!accessToken || !userId) return;
       try {
-        await syncLanguageFromProfile(accessToken);
+        await syncLanguageFromProfile(accessToken, userId);
       } catch (error) {
         console.error("Unable to load the account language preference:", error);
       }
@@ -230,17 +233,27 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         console.error("Unable to read the active Supabase session for language sync:", error);
         return;
       }
-      if (active) void syncFromSession(data.session?.access_token);
+      if (active && data.session) {
+        resetLanguage();
+        void syncFromSession(data.session.access_token, data.session.user.id);
+      }
     });
-
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!active || !session || event === "TOKEN_REFRESHED") return;
+      if (!active) return;
+      if (event === "SIGNED_OUT") {
+        resetLanguage();
+        return;
+      }
+      if (!session || event === "TOKEN_REFRESHED") return;
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") resetLanguage();
       window.setTimeout(() => {
-        if (active) void syncFromSession(session.access_token);
+        if (active) void syncFromSession(session.access_token, session.user.id);
       }, 0);
     });
+    window.addEventListener("rtr-auth-reset", resetLanguage);
     return () => {
       active = false;
+      window.removeEventListener("rtr-auth-reset", resetLanguage);
       subscription.unsubscribe();
     };
   }, [applyLanguage, syncLanguageFromProfile]);
@@ -321,6 +334,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
 
   const setLanguage = useCallback(async (nextLanguage: PreferredLanguage, persistProfile = true) => {
+    profileSyncRequestRef.current += 1;
     applyLanguage(nextLanguage);
     if (!persistProfile) return;
 

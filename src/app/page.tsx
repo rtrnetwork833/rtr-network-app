@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import {
   Activity,
@@ -24,7 +24,6 @@ import {
   LayoutDashboard,
   LockKeyhole,
   LoaderCircle,
-  LogOut,
   BarChart3,
   Search,
   ShieldCheck,
@@ -41,11 +40,13 @@ import type { Session, User } from "@supabase/supabase-js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cycleSecondsForTier, FREE_CYCLE_SECONDS, FREE_TIER } from "@/lib/mining";
 import { createClient } from "@/lib/supabase/client";
-import { useBalance, useReadContract } from 'wagmi';
+import { useAccount, useBalance, useDisconnect, useReadContract } from 'wagmi';
 import { formatUnits, getAddress, isAddress, type Address } from 'viem';
 import { base } from 'wagmi/chains';
 import { saveProfileWalletAddress } from "@/lib/wallet-profile";
 import { resolveProfileSolanaAddress } from "@/lib/profile-wallet";
+import { clearUserBrowserSession } from "@/lib/auth/clear-browser-session";
+import { disconnectWalletSessions } from "@/app/providers";
 import { useAppKit, useAppKitAccount } from '@reown/appkit/react';
 import CustomSendModal from '@/components/CustomSendModal';
 import CustomSwapModal from '@/components/CustomSwapModal';
@@ -464,7 +465,11 @@ export default function Home() {
   const [activeWalletAddress, setActiveWalletAddress] = useState<Address | null>(null);
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [walletProfileLoading, setWalletProfileLoading] = useState(true);
+  const { address: appKitEvmAddress } = useAppKitAccount();
   const { address: solanaAccountAddress } = useAppKitAccount({ namespace: "solana" });
+  const { address: wagmiAddress } = useAccount();
+  const { disconnectAsync: disconnectWagmi } = useDisconnect();
+  const walletIdentity = `${appKitEvmAddress?.toLowerCase() ?? ""}|${wagmiAddress?.toLowerCase() ?? ""}|${solanaAccountAddress?.trim() ?? ""}`;
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [, setPinState] = useState("");
   const [profileName, setProfileName] = useState<string | null>(null);
@@ -483,8 +488,111 @@ export default function Home() {
   const [balance, setBalance] = useState<number | null>(null);
   const [balanceLoadedAt, setBalanceLoadedAt] = useState<number | null>(null);
   const [marketCacheReady, setMarketCacheReady] = useState(false);
-  const [email, setEmail] = useState("");
   const [profileRefreshRevision, setProfileRefreshRevision] = useState(0);
+  const [profileIdentity, setProfileIdentity] = useState<{
+    userId: string;
+    email: string | null;
+    walletIdentity: string;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const profileLoadRequestRef = useRef(0);
+  const walletIdentityRef = useRef(walletIdentity);
+  const previousWalletIdentityRef = useRef<string | null>(null);
+  const profileMatchesActiveIdentity = Boolean(
+    user &&
+    profileIdentity?.userId === user.id &&
+    profileIdentity.email === (user.email ?? null) &&
+    profileIdentity.walletIdentity === walletIdentity,
+  );
+  const activeProfileName = profileMatchesActiveIdentity ? profileName : null;
+  const activeAvatar = profileMatchesActiveIdentity ? avatar : null;
+  const activeProfileWalletAddress = profileMatchesActiveIdentity ? activeWalletAddress : null;
+  const activeProfileSolanaAddress = profileMatchesActiveIdentity ? solanaAddress : null;
+  useEffect(() => {
+    walletIdentityRef.current = walletIdentity;
+  }, [walletIdentity]);
+  const refreshProfile = useCallback(async (session: Session) => {
+    const requestId = ++profileLoadRequestRef.current;
+    const sessionUser = session.user;
+    const requestedWalletIdentity = walletIdentityRef.current;
+    setWalletProfileLoading(true);
+    try {
+      const { data, error: profileError } = await supabase
+        .from("profiles")
+        .select("wallet_address, solana_address, full_name, avatar_url, email")
+        .eq("id", sessionUser.id)
+        .maybeSingle();
+      if (profileError) throw profileError;
+
+      const { data: currentSessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (
+        requestId !== profileLoadRequestRef.current ||
+        sessionUserIdRef.current !== sessionUser.id ||
+        currentSessionData.session?.user.id !== sessionUser.id ||
+        currentSessionData.session.user.email !== sessionUser.email ||
+        walletIdentityRef.current !== requestedWalletIdentity
+      ) return;
+
+      const walletAddress = data?.wallet_address;
+      setProfileName(typeof data?.full_name === "string" ? data.full_name.trim() || null : null);
+      setAvatar(typeof data?.avatar_url === "string" ? data.avatar_url.trim() || null : null);
+      setActiveWalletAddress(
+        typeof walletAddress === "string" && isAddress(walletAddress)
+          ? getAddress(walletAddress)
+          : null,
+      );
+      setSolanaAddress(
+        typeof data?.solana_address === "string" && data.solana_address.trim()
+          ? data.solana_address.trim()
+          : null,
+      );
+      setProfileIdentity({
+        userId: sessionUser.id,
+        email: sessionUser.email ?? null,
+        walletIdentity: requestedWalletIdentity,
+      });
+    } catch (profileError: unknown) {
+      if (requestId !== profileLoadRequestRef.current || sessionUserIdRef.current !== sessionUser.id) return;
+      console.error("Failed to load the active user's Supabase profile:", profileError);
+      setProfileIdentity(null);
+      setProfileName(null);
+      setAvatar(null);
+      setActiveWalletAddress(null);
+      setSolanaAddress(null);
+      setError("Unable to load your profile. Please refresh and try again.");
+    } finally {
+      if (requestId === profileLoadRequestRef.current) setWalletProfileLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const previousIdentity = previousWalletIdentityRef.current;
+    previousWalletIdentityRef.current = walletIdentity;
+    if (!user || previousIdentity === null || previousIdentity === walletIdentity) return;
+
+    setProfileIdentity(null);
+    setProfileName(null);
+    setAvatar(null);
+    setActiveWalletAddress(null);
+    setSolanaAddress(null);
+    setProfileRefreshRevision((revision) => revision + 1);
+    profileLoadRequestRef.current += 1;
+    setWalletProfileLoading(true);
+
+    let active = true;
+    void supabase.auth.getSession().then(({ data, error: sessionError }) => {
+      if (sessionError) throw sessionError;
+      if (!active || data.session?.user.id !== user.id) return;
+      return refreshProfile(data.session);
+    }).catch((profileError: unknown) => {
+      if (!active) return;
+      console.error("Unable to refresh the profile after a wallet change:", profileError);
+      setWalletProfileLoading(false);
+      setError("Unable to refresh your profile for the active wallet.");
+    });
+    return () => { active = false; };
+  }, [refreshProfile, user, walletIdentity]);
   const marketQuery = useQuery({
     queryKey: ["market-assets"],
     queryFn: fetchMarketRows,
@@ -496,7 +604,6 @@ export default function Home() {
   const market = marketQuery.data ?? [];
   const [isBalanceHidden, setIsBalanceHidden] = useState(false);
   const [visibilityReady, setVisibilityReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [splashVisible, setSplashVisible] = useState(true);
   const [splashExiting, setSplashExiting] = useState(false);
 
@@ -573,63 +680,19 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     let receivedAuthEvent = false;
-    let walletRequestId = 0;
-    const loadWalletAddress = async (session: Session | null) => {
-      const requestId = ++walletRequestId;
-      const sessionUser = session?.user ?? null;
-      setActiveWalletAddress(null);
-      setSolanaAddress(null);
-      setWalletProfileLoading(Boolean(sessionUser));
-      if (!sessionUser) return;
-
-      try {
-        const { data, error: walletError } = await supabase
-          .from("profiles")
-          .select("wallet_address, solana_address, full_name, avatar_url, email")
-          .eq("id", sessionUser.id)
-          .maybeSingle();
-        if (walletError) throw walletError;
-        if (cancelled || requestId !== walletRequestId) return;
-        const walletAddress = data?.wallet_address;
-        const profileSolanaAddress = data?.solana_address;
-        setProfileName(typeof data?.full_name === "string" ? data.full_name.trim() || null : null);
-        setAvatar(typeof data?.avatar_url === "string" ? data.avatar_url.trim() || null : null);
-        setEmail(typeof data?.email === "string" ? data.email : sessionUser.email ?? "");
-        setActiveWalletAddress(
-          typeof walletAddress === "string" && isAddress(walletAddress)
-            ? getAddress(walletAddress)
-            : null,
-        );
-        setSolanaAddress(
-          typeof profileSolanaAddress === "string" && profileSolanaAddress.trim()
-            ? profileSolanaAddress.trim()
-            : null,
-        );
-        setWalletProfileLoading(false);
-      } catch (walletError: unknown) {
-        if (cancelled || requestId !== walletRequestId) return;
-        console.error("Failed to load profile wallet address:", walletError);
-        setActiveWalletAddress(null);
-        setSolanaAddress(null);
-        setWalletProfileLoading(false);
-        setError("Unable to load your profile wallet address.");
-        setProfileName(null);
-        setAvatar(null);
-      }
-    };
-
     // Ignore duplicate initial session delivery, but refresh profile data for
     // explicit sign-in and user-update events even when the user ID is unchanged.
-    const applySession = (session: Session | null, refreshProfile = false) => {
+    const applySession = (session: Session | null, forceProfileRefresh = false) => {
       const sessionUser = session?.user ?? null;
       const nextUserId = sessionUser?.id ?? null;
       const previousUserId = sessionUserIdRef.current ?? null;
       const accountChanged = sessionUserIdRef.current !== nextUserId;
-      if (!accountChanged && !refreshProfile) return;
+      if (!accountChanged && !forceProfileRefresh) return;
       sessionUserIdRef.current = nextUserId;
+      profileLoadRequestRef.current += 1;
+      setProfileIdentity(null);
       setProfileName(null);
       setAvatar(null);
-      setEmail(sessionUser?.email ?? "");
       setActiveWalletAddress(null);
       setSolanaAddress(null);
       setWalletProfileLoading(Boolean(sessionUser));
@@ -649,8 +712,16 @@ export default function Home() {
         setProfileLoading(Boolean(sessionUser));
         setActivations([]);
         setReferralCommissions(0);
+      } else if (sessionUser) {
+        setUser((currentUser) =>
+          currentUser?.email === sessionUser.email ? currentUser : sessionUser,
+        );
       }
-      void loadWalletAddress(session);
+      if (session) {
+        void refreshProfile(session);
+      } else {
+        setWalletProfileLoading(false);
+      }
       setAuthLoading(false);
     };
 
@@ -678,18 +749,31 @@ export default function Home() {
       window.clearTimeout(authTimer);
       subscription.unsubscribe();
     };
-  }, []);
+  }, [refreshProfile]);
 
-  // Auto-sync the non-custodial Solana address Reown provisions into the
-  // profile (solana_address only) and reflect it everywhere immediately.
   useEffect(() => {
-    if (!solanaAccountAddress) return;
+    if (!user || !solanaAccountAddress) return;
     let active = true;
-    resolveProfileSolanaAddress(solanaAccountAddress)
-      .then((address) => { if (active) setSolanaAddress(address); })
-      .catch(() => {});
+    const userId = user.id;
+    async function synchronizeWalletProfile() {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (data.session?.user.id !== userId) return;
+      await resolveProfileSolanaAddress(solanaAccountAddress);
+      if (!active) return;
+      const { data: currentSession, error: currentSessionError } = await supabase.auth.getSession();
+      if (currentSessionError) throw currentSessionError;
+      if (currentSession.session?.user.id === userId) {
+        await refreshProfile(currentSession.session);
+      }
+    }
+    void synchronizeWalletProfile().catch((walletError: unknown) => {
+      if (!active) return;
+      console.error("Unable to synchronize the active Solana wallet profile:", walletError);
+      setError("Unable to synchronize the active Solana wallet.");
+    });
     return () => { active = false; };
-  }, [solanaAccountAddress]);
+  }, [refreshProfile, solanaAccountAddress, user]);
 
   useEffect(() => {
     if (!user) return;
@@ -904,14 +988,14 @@ export default function Home() {
   };
 
   async function signOut() {
-    const signedOutUserId = sessionUserIdRef.current ?? user?.id ?? null;
     setPinState("");
     window.dispatchEvent(new Event("rtr-auth-reset"));
     sessionUserIdRef.current = null;
+    profileLoadRequestRef.current += 1;
     setUser(null);
+    setProfileIdentity(null);
     setProfileName(null);
     setAvatar(null);
-    setEmail("");
     setActiveWalletAddress(null);
     setSolanaAddress(null);
     setWalletProfileLoading(false);
@@ -920,27 +1004,39 @@ export default function Home() {
     setReferralCommissions(0);
     setBalance(0);
     setBalanceLoadedAt(Date.now());
-
-    // Save email for login memory
-    if (typeof window !== 'undefined' && email) {
-      window.localStorage.setItem('last_logged_in_email', email);
+    queryClient.clear();
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(`The server logout endpoint returned HTTP ${response.status}.`);
+      }
+    } catch (logoutError) {
+      console.error("Server-side logout request failed:", logoutError);
     }
 
     try {
-      await supabase.auth.signOut();
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+      if (signOutError) throw signOutError;
+    } catch (signOutError) {
+      console.error("Supabase client logout failed:", signOutError);
+    }
+
+    try {
+      await disconnectWalletSessions();
+    } catch (walletError) {
+      console.error("Reown wallet logout failed:", walletError);
+    }
+
+    try {
+      await disconnectWagmi();
+    } catch (walletError) {
+      console.error("Wagmi wallet logout failed:", walletError);
     } finally {
-      window.localStorage.removeItem("active_tab");
-      window.localStorage.removeItem("rtr-deposit-modal-open");
-      window.localStorage.removeItem("rtr-deposit-modal-step");
-      window.localStorage.removeItem("saved_wallet_address");
-      if (signedOutUserId) {
-        window.localStorage.removeItem(`rtr-webauthn-credential:${signedOutUserId}`);
+      queryClient.clear();
+      const storageFailures = clearUserBrowserSession();
+      if (storageFailures.length) {
+        console.error("Some browser session keys could not be removed:", storageFailures);
       }
-      window.localStorage.removeItem(LEGACY_AUTH_EMAIL_STORAGE_KEY);
-      window.localStorage.removeItem("rtr-balance-visible");
-      window.sessionStorage.removeItem("rtr-auth-view");
-      window.sessionStorage.removeItem("rtr-signup-verification");
-      window.sessionStorage.removeItem("rtr-signup-email");
       window.location.replace("/login");
     }
   }
@@ -949,7 +1045,7 @@ export default function Home() {
   if (!user) return <AuthOverlay />;
   if (pathname === "/settings") return (
     <AccountSettingsScreen
-      key={`${user.id}:${profileRefreshRevision}`}
+      key={`${user.id}:${profileRefreshRevision}:${walletIdentity}`}
       userId={user.id}
       onBack={() => router.push("/")}
       onSignOut={signOut}
@@ -957,7 +1053,7 @@ export default function Home() {
     />
   );
 
-  const avatarInitials = profileName
+  const avatarInitials = activeProfileName
     ?.trim()
     .split(/\s+/)
     .filter(Boolean)
@@ -966,7 +1062,7 @@ export default function Home() {
     .join("") || user.email?.trim().charAt(0).toLocaleUpperCase() || "R";
 
   return (
-    <main className="app-shell" data-build={BUILD_TIMESTAMP}>
+    <main key={`${user.id}:${walletIdentity}`} className="app-shell" data-build={BUILD_TIMESTAMP}>
       <header className="topbar dashboard-topbar">
         <button
           className="avatar-button dashboard-profile-button"
@@ -974,8 +1070,8 @@ export default function Home() {
           aria-label={t("Open account settings")}
           onClick={() => router.push("/settings")}
         >
-          {avatar
-            ? <img src={avatar} alt="" />
+          {activeAvatar
+            ? <img src={activeAvatar} alt="" />
             : <span data-no-translate>{avatarInitials}</span>}
         </button>
         <div className="brand-lockup">
@@ -988,9 +1084,9 @@ export default function Home() {
       {view === "dashboard" && (
         <section className="identity-row">
           <div className="greeting" aria-live="polite">
-            {profileLoading ? <span className="greeting-skeleton" aria-label={t("Loading profile name")} /> : profileName ? <h1>{t("Hello")}, <span data-no-translate>{profileName}</span></h1> : <h1>{t("Hello")}</h1>}
+            {profileLoading ? <span className="greeting-skeleton" aria-label={t("Loading profile name")} /> : activeProfileName ? <h1>{t("Hello")}, <span data-no-translate>{activeProfileName}</span></h1> : <h1>{t("Hello")}</h1>}
           </div>
-          <div className="status-pill">{profileName && <strong data-no-translate>{profileName}</strong>}<span /> {t("Node online")}</div>
+          <div className="status-pill">{activeProfileName && <strong data-no-translate>{activeProfileName}</strong>}<span /> {t("Node online")}</div>
         </section>
       )}
 
@@ -1001,13 +1097,13 @@ export default function Home() {
         {view === "market" && <MarketView market={market} />}
         {view === "trading" && <TradingDesk />}
         {view === "game" && <PlaceholderView icon={<Gamepad2 />} title={t("Node quests")} text="Complete community missions to unlock bonus points." />}
-        {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeWalletAddress} solanaAddress={solanaAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
+        {view === "portfolio" && <PortfolioView market={market} activeWalletAddress={activeProfileWalletAddress} solanaAddress={activeProfileSolanaAddress} walletProfileLoading={walletProfileLoading} onOpenDeposit={openDepositModal} />}
       </section>
 
       {showDepositModal && (
         <CustomDepositModal
-          userWalletAddress={activeWalletAddress ?? ""}
-          solanaAddress={solanaAddress}
+          userWalletAddress={activeProfileWalletAddress ?? ""}
+          solanaAddress={activeProfileSolanaAddress}
           userProfileId={user.id}
           onClose={closeDepositModal}
         />
@@ -2344,8 +2440,16 @@ function AuthOverlay() {
       };
       if (!completeSignupResponse.ok || completeSignupBody.profileSaved !== true) {
         if (completeSignupBody.orphanedUserDeleted) {
+          try {
+            const logoutResponse = await fetch("/api/auth/logout", { method: "POST", cache: "no-store" });
+            if (!logoutResponse.ok) {
+              throw new Error(`The server logout endpoint returned HTTP ${logoutResponse.status}.`);
+            }
+          } catch (logoutError) {
+            console.error("Unable to clear the deleted signup server session:", logoutError);
+          }
           const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-          if (signOutError) console.error("Unable to clear the deleted signup session:", signOutError);
+          if (signOutError) console.error("Unable to clear the deleted signup client session:", signOutError);
         }
         setMessage(completeSignupBody.error || "Unable to complete account setup. Please try again.");
         return;

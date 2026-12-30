@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   }
   const { data, error } = await serviceClient
     .from("profiles")
-    .select("full_name, email, phone_e164, rtr_account_number, avatar_url, preferred_language, payment_pin_hash, webauthn_credential_id, biometric_pay_enabled")
+    .select("full_name, email, phone_e164, rtr_account_number, avatar_url, wallet_address, solana_address, preferred_language, payment_pin_hash, webauthn_credential_id, biometric_pay_enabled")
     .eq("id", user.id)
     .maybeSingle();
   if (error) {
@@ -35,16 +35,19 @@ export async function GET(request: Request) {
   return NextResponse.json({
     profile: data
       ? {
-          full_name: data.full_name,
-          email: data.email || user.email || null,
-          phone_e164: data.phone_e164,
-          rtr_account_number: data.rtr_account_number,
-          avatar_url: data.avatar_url,
-          preferred_language: data.preferred_language || "English",
-          hasPaymentPin: typeof data.payment_pin_hash === "string",
-          hasWebAuthnCredential: typeof data.webauthn_credential_id === "string",
-          webauthn_credential_id: data.webauthn_credential_id,
-          biometric_pay_enabled: data.biometric_pay_enabled === true,
+        id: user.id,
+        full_name: data.full_name,
+        email: user.email || data.email || null,
+        phone_e164: data.phone_e164,
+        rtr_account_number: data.rtr_account_number,
+        avatar_url: data.avatar_url,
+        wallet_address: data.wallet_address,
+        solana_address: data.solana_address,
+        preferred_language: data.preferred_language || "English",
+        hasPaymentPin: typeof data.payment_pin_hash === "string",
+        hasWebAuthnCredential: typeof data.webauthn_credential_id === "string",
+        webauthn_credential_id: data.webauthn_credential_id,
+        biometric_pay_enabled: data.biometric_pay_enabled === true,
         }
       : null,
   });

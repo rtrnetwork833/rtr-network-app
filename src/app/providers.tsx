@@ -1,7 +1,7 @@
 'use client';
 
-import React, { ReactNode, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import React, { ReactNode, useEffect, useState } from 'react';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { createAppKit } from '@reown/appkit/react';
 import {
   base,
@@ -18,8 +18,11 @@ import { SolanaAdapter } from '@reown/appkit-adapter-solana';
 import { WagmiProvider, createStorage } from 'wagmi';
 import PaymentPinProvider from '@/components/PaymentPinProvider';
 import { LanguageProvider } from '@/context/LanguageContext';
+import { clearUserBrowserSession } from '@/lib/auth/clear-browser-session';
+import { createClient } from '@/lib/supabase/client';
 
 const projectId = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || '';
+const supabase = createClient();
 
 const metadata = {
   name: 'RTR Network',
@@ -72,12 +75,69 @@ const appKit = createAppKit({
 
 appKit.setConnectMethodsOrder(['email', 'social', 'wallet']);
 
+export async function disconnectWalletSessions() {
+  const results = await Promise.allSettled([
+    appKit.disconnect('eip155'),
+    appKit.disconnect('solana'),
+  ]);
+  const failures = results.filter(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failures.length) {
+    console.error('Unable to disconnect every Reown wallet session:', failures.map(({ reason }) => reason));
+    throw new Error('Unable to disconnect every connected wallet session.');
+  }
+}
+
+function AuthSessionCacheBoundary() {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    let active = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+
+      if (event === 'SIGNED_OUT') {
+        queryClient.clear();
+        window.dispatchEvent(new Event('rtr-auth-reset'));
+        void disconnectWalletSessions()
+          .catch((error: unknown) => {
+            console.error('Wallet disconnect during session cleanup failed:', error);
+          })
+          .finally(() => {
+            const failures = clearUserBrowserSession();
+            if (failures.length) console.error('Some browser session keys could not be removed:', failures);
+          });
+        return;
+      }
+
+      if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+        queryClient.clear();
+        const failures = clearUserBrowserSession({
+          preserveAuth: true,
+          preserveWallet: true,
+          preserveUserId: session?.user.id,
+        });
+        if (failures.length) console.error('Some previous account keys could not be removed:', failures);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [queryClient]);
+
+  return null;
+}
+
 export default function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());
 
   return (
     <WagmiProvider config={wagmiAdapter.wagmiConfig} reconnectOnMount>
       <QueryClientProvider client={queryClient}>
+        <AuthSessionCacheBoundary />
         <LanguageProvider>
           <PaymentPinProvider>{children}</PaymentPinProvider>
         </LanguageProvider>
