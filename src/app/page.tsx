@@ -459,12 +459,6 @@ function displayNameFromUser(user: User | null) {
   return typeof displayName === "string" && displayName.trim() ? displayName.trim() : null;
 }
 
-function generateReferralCode() {
-  const bytes = new Uint8Array(5);
-  crypto.getRandomValues(bytes);
-  return `RTR-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
-}
-
 export default function Home() {
   const pathname = usePathname();
   const router = useRouter();
@@ -2213,6 +2207,8 @@ function AuthOverlay() {
       setMessage("Enter and confirm a matching 6-digit Payment PIN.");
       return;
     }
+    const signupAttempt = mode === "signup";
+    let signupCompleted = false;
     setBusy(true);
     setMessage(null);
     try {
@@ -2250,41 +2246,37 @@ function AuthOverlay() {
         return;
       }
       if (!phoneCheck.available) {
-        setMessage("This phone number / RTR Account Number is already registered.");
+        setMessage("This phone number is already registered to another account.");
         return;
       }
 
       const activeCaptchaToken = await resolveCaptchaToken();
       if (turnstileSiteKey && !activeCaptchaToken) {
         setMessage("Security verification timed out. Please try again.");
-        resetCaptcha();
         return;
       }
-      const paymentPinHashResponse = await fetchWithTimeout("/api/auth/hash-signup-payment-pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin: paymentPin }),
-      });
-      const paymentPinHashBody = await paymentPinHashResponse.json() as { paymentPinHash?: string; error?: string };
-      if (!paymentPinHashResponse.ok || typeof paymentPinHashBody.paymentPinHash !== "string") {
-        setMessage(paymentPinHashBody.error || "Unable to secure your Payment PIN. Please try again.");
-        return;
-      }
+      const signupCompletionToken = Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const normalizedEmail = email.trim().toLowerCase();
+      const phoneE164 = `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`;
+      const rtrAccountNumber = normalizedPhone.replace(/^0+/, "");
       const result = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         password: pinState,
         options: {
           data: {
             display_name: fullName.trim(),
             date_of_birth: dateOfBirth,
-            phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`,
-            rtr_account_number: normalizedPhone.replace(/^0+/, ""),
+            phone_e164: phoneE164,
+            rtr_account_number: rtrAccountNumber,
             preferred_language: language,
+            signup_completion_token: signupCompletionToken,
           },
           captchaToken: activeCaptchaToken,
         },
       });
-      resetCaptcha();
       if (result.error) {
         setMessage(/captcha/i.test(result.error.message) ? "Security check failed. Please refresh and try again." : result.error.message);
         return;
@@ -2294,50 +2286,38 @@ function AuthOverlay() {
         return;
       }
 
-      const normalizedEmail = email.trim().toLowerCase();
-      saveStoredEmail(normalizedEmail);
-
-      // Resolve the optional referral code to the inviter's profile id.
-      // Best-effort: a failed lookup never blocks registration.
-      let referredById: string | null = null;
-      const normalizedReferral = referralCode.trim().toUpperCase();
-      if (normalizedReferral) {
-        try {
-          const resolveResponse = await fetchWithTimeout("/api/referral/resolve", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code: normalizedReferral }),
-          });
-          const resolveBody = await resolveResponse.json() as { id?: string | null };
-          if (resolveResponse.ok && typeof resolveBody.id === "string") {
-            referredById = resolveBody.id;
-          }
-        } catch {
-          // Referral resolution is best-effort - never block registration.
+      const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: result.data.user.id,
+          email: normalizedEmail,
+          fullName: fullName.trim(),
+          dateOfBirth,
+          phoneE164,
+          rtrAccountNumber,
+          paymentPin,
+          preferredLanguage: language,
+          referralCode: referralCode.trim().toUpperCase() || null,
+          signupCompletionToken,
+        }),
+      });
+      const completeSignupBody = await completeSignupResponse.json() as {
+        error?: string;
+        profileSaved?: boolean;
+        orphanedUserDeleted?: boolean;
+      };
+      if (!completeSignupResponse.ok || completeSignupBody.profileSaved !== true) {
+        if (completeSignupBody.orphanedUserDeleted) {
+          const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+          if (signOutError) console.error("Unable to clear the deleted signup session:", signOutError);
         }
-      }
-
-      const { error: profileError } = await supabase.from("profiles").upsert({
-        id: result.data.user.id,
-        email: normalizedEmail,
-        full_name: fullName.trim(),
-        phone_e164: `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`,
-        rtr_account_number: normalizedPhone.replace(/^0+/, ""),
-        date_of_birth: dateOfBirth,
-        preferred_language: language,
-        payment_pin_hash: paymentPinHashBody.paymentPinHash,
-        referral_code: generateReferralCode(),
-        ...(referredById ? { referred_by: referredById } : {}),
-      }, { onConflict: "id" });
-      if (profileError) {
-        if (/profiles_(phone_e164|rtr_account_number)_key|duplicate key/i.test(profileError.message)) {
-          setMessage("This phone number / RTR Account Number is already registered.");
-          return;
-        }
-        console.error("Unable to save new signup profile:", profileError);
-        setMessage("Your account was created, but your profile could not be saved. Please contact support.");
+        setMessage(completeSignupBody.error || "Unable to complete account setup. Please try again.");
         return;
       }
+      signupCompleted = true;
+      resetCaptcha();
+      saveStoredEmail(normalizedEmail);
       setPinState("");
       setConfirmPin("");
       setPaymentPin("");
@@ -2347,6 +2327,7 @@ function AuthOverlay() {
     } catch {
       setMessage("Unable to complete your request right now. Please try again.");
     } finally {
+      if (signupAttempt && !signupCompleted) resetCaptcha();
       setBusy(false);
     }
   }
@@ -2627,7 +2608,7 @@ function AuthOverlay() {
             <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
           </div>
           {isSignup && authLegalLinks}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && Boolean(turnstileSiteKey) && !captchaToken)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isSignup && !captchaToken && turnstileSiteKey ? t("Verifying security...") : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
       </div>
