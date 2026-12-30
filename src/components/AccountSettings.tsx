@@ -181,6 +181,9 @@ export default function AccountSettings({
         if (!response.ok) throw new Error(await readResponseError(response, "Unable to load account settings."));
         const body = await response.json() as { profile?: SettingsProfile | null };
         if (!body.profile) throw new Error("Your profile settings are unavailable.");
+        if (body.profile.id !== requestUserId) {
+          throw new Error("The returned profile does not match your active account.");
+        }
         if (!active) return;
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;

@@ -13,6 +13,7 @@ type CompleteSignupBody = {
   preferredLanguage?: unknown;
   referralCode?: unknown;
   signupCompletionToken?: unknown;
+  captchaToken?: unknown;
 };
 
 const DUPLICATE_PHONE_MESSAGE = "This phone number is already registered to another account.";
@@ -41,6 +42,28 @@ function errorText(error: { message: string; details: string; hint: string }) {
   return `${error.message} ${error.details} ${error.hint}`.toLowerCase();
 }
 
+async function verifyTurnstileToken(secret: string, token: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ secret, response: token }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const result = await response.json() as { success?: unknown };
+    return result.success === true;
+  } catch (error) {
+    console.error("Cloudflare Turnstile server verification request failed:", error);
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) {
@@ -65,6 +88,7 @@ export async function POST(request: Request) {
     preferredLanguage,
     referralCode,
     signupCompletionToken,
+    captchaToken,
   } = body;
 
   if (
@@ -119,6 +143,30 @@ export async function POST(request: Request) {
     userMetadata.preferred_language === preferredLanguage;
   if (user.email?.trim().toLowerCase() !== normalizedEmail || !metadataMatchesSignup) {
     return NextResponse.json({ error: "The new account could not be verified." }, { status: 403 });
+  }
+
+  const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+  if (turnstileSecret) {
+    if (typeof captchaToken !== "string" || !captchaToken || captchaToken.length > 2048) {
+      const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
+      return NextResponse.json(
+        {
+          error: "Cloudflare security verification is required. Please try again.",
+          orphanedUserDeleted,
+        },
+        { status: 400 },
+      );
+    }
+    if (!(await verifyTurnstileToken(turnstileSecret, captchaToken))) {
+      const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
+      return NextResponse.json(
+        {
+          error: "Cloudflare security verification failed. Please try again.",
+          orphanedUserDeleted,
+        },
+        { status: 403 },
+      );
+    }
   }
 
   let referredBy: string | null = null;

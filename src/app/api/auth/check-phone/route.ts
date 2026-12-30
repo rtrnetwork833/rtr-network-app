@@ -45,5 +45,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unable to verify this phone number." }, { status: 500 });
   }
 
-  return NextResponse.json({ available: !accountProfile });
+  return NextResponse.json({
+    available: !accountProfile,
+    serverTurnstileVerificationRequired: Boolean(process.env.TURNSTILE_SECRET_KEY),
+  });
 }

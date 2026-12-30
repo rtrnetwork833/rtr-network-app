@@ -2113,8 +2113,12 @@ function AuthOverlay() {
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
+  const [captchaUnavailable, setCaptchaUnavailable] = useState(false);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
+  const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
+  const captchaErrorCountRef = useRef(0);
+  const captchaRetryFrameRef = useRef<number | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
@@ -2139,7 +2143,44 @@ function AuthOverlay() {
       ))}
     </nav>
   );
-  const resetCaptcha = () => { setCaptchaToken(undefined); turnstileRef.current?.reset(); };
+  const resetCaptcha = () => {
+    captchaTokenRef.current = null;
+    captchaErrorCountRef.current = 0;
+    setCaptchaToken(undefined);
+    setCaptchaUnavailable(false);
+    turnstileRef.current?.reset();
+  };
+  const retryCaptcha = () => {
+    captchaTokenRef.current = null;
+    setCaptchaToken(undefined);
+    setCaptchaUnavailable(false);
+    turnstileRef.current?.reset();
+    if (captchaRetryFrameRef.current !== null) {
+      window.cancelAnimationFrame(captchaRetryFrameRef.current);
+    }
+    captchaRetryFrameRef.current = window.requestAnimationFrame(() => {
+      captchaRetryFrameRef.current = null;
+      turnstileRef.current?.execute();
+    });
+  };
+  const handleCaptchaSuccess = (token: string) => {
+    captchaTokenRef.current = { value: token, createdAt: Date.now() };
+    captchaErrorCountRef.current = 0;
+    setCaptchaUnavailable(false);
+    setCaptchaToken(token);
+  };
+  const handleCaptchaError = () => {
+    captchaTokenRef.current = null;
+    setCaptchaToken(undefined);
+    if (captchaErrorCountRef.current >= 1) {
+      turnstileRef.current?.reset();
+      setCaptchaUnavailable(true);
+      setMessage("Cloudflare security verification could not be completed. Reload the page and try again.");
+      return;
+    }
+    captchaErrorCountRef.current += 1;
+    retryCaptcha();
+  };
   const languagePickerModal = languagePickerOpen ? (
     <LanguagePickerModal
       selectedLanguage={language}
@@ -2170,30 +2211,62 @@ function AuthOverlay() {
     return () => window.clearInterval(timer);
   }, [lockoutActive]);
 
-  // Resolve a Turnstile token without ever throwing into the submit catch:
-  // reuse a ready token instantly, otherwise execute + await the widget.
+  // Reuse a fresh token, otherwise execute the invisible widget and wait for it.
   const resolveCaptchaToken = async (): Promise<string | undefined> => {
-    if (captchaToken) return captchaToken;
+    const cachedToken = captchaTokenRef.current;
+    if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
+      return cachedToken.value;
+    }
     const widget = turnstileRef.current;
     if (!turnstileSiteKey || !widget) return undefined;
     try {
+      if (cachedToken) {
+        captchaTokenRef.current = null;
+        setCaptchaToken(undefined);
+        widget.reset();
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      }
       widget.execute();
-      return await widget.getResponsePromise(4000);
+      return await widget.getResponsePromise(30_000);
     } catch {
       return undefined;
     }
   };
 
-  // Pre-warm Turnstile as soon as the auth form mounts (and again whenever the
-  // mode/widget remounts) so captchaToken is usually ready before the user
-  // finishes typing their email and PIN.
+  const resolveFreshCaptchaToken = async (): Promise<string | undefined> => {
+    const widget = turnstileRef.current;
+    if (!turnstileSiteKey || !widget) return undefined;
+    captchaTokenRef.current = null;
+    setCaptchaToken(undefined);
+    widget.reset();
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    const activeWidget = turnstileRef.current;
+    if (!activeWidget) return undefined;
+    try {
+      activeWidget.execute();
+      return await activeWidget.getResponsePromise(30_000);
+    } catch {
+      return undefined;
+    }
+  };
+
   useEffect(() => {
-    if (!turnstileSiteKey || captchaToken) return;
+    captchaTokenRef.current = null;
+    captchaErrorCountRef.current = 0;
+    if (!turnstileSiteKey || mode !== "signup" || signupVerification) return;
     const timer = window.setTimeout(() => {
+      setCaptchaToken(undefined);
+      setCaptchaUnavailable(false);
       turnstileRef.current?.execute();
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [turnstileSiteKey, captchaToken, mode]);
+  }, [turnstileSiteKey, mode, signupVerification]);
+
+  useEffect(() => () => {
+    if (captchaRetryFrameRef.current !== null) {
+      window.cancelAnimationFrame(captchaRetryFrameRef.current);
+    }
+  }, []);
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2530,7 +2603,11 @@ function AuthOverlay() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: normalizedPhone, countryCode: signupCountryCode }),
       });
-      const phoneCheck = await phoneCheckResponse.json() as { available?: boolean; error?: string };
+      const phoneCheck = await phoneCheckResponse.json() as {
+        available?: boolean;
+        error?: string;
+        serverTurnstileVerificationRequired?: boolean;
+      };
       if (!phoneCheckResponse.ok) {
         setMessage(phoneCheck.error || "Unable to verify this phone number.");
         return;
@@ -2568,7 +2645,9 @@ function AuthOverlay() {
         },
       });
       if (result.error) {
-        setMessage(/captcha/i.test(result.error.message) ? "Security check failed. Please refresh and try again." : result.error.message);
+        setMessage(/captcha|turnstile/i.test(result.error.message)
+          ? "Cloudflare security verification failed. Please try again."
+          : result.error.message);
         return;
       }
       if (!result.data.user) {
@@ -2576,6 +2655,9 @@ function AuthOverlay() {
         return;
       }
 
+      const completionCaptchaToken = phoneCheck.serverTurnstileVerificationRequired
+        ? await resolveFreshCaptchaToken()
+        : undefined;
       const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2590,6 +2672,7 @@ function AuthOverlay() {
           preferredLanguage: language,
           referralCode: referralCode.trim().toUpperCase() || null,
           signupCompletionToken,
+          captchaToken: completionCaptchaToken,
         }),
       });
       const completeSignupBody = await completeSignupResponse.json() as {
@@ -2624,7 +2707,7 @@ function AuthOverlay() {
     } catch {
       setMessage("Unable to complete your request right now. Please try again.");
     } finally {
-      if (signupAttempt && !signupCompleted) resetCaptcha();
+      if (signupAttempt && !signupCompleted) retryCaptcha();
       setBusy(false);
     }
   }
@@ -2888,26 +2971,54 @@ function AuthOverlay() {
             </div>
             <label>{t("Referral Code (Optional)")}<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">{t("Referral applied from your invite link.")}</div>}
-            {turnstileSiteKey && <Turnstile ref={turnstileRef} siteKey={turnstileSiteKey} options={{ theme: "dark", size: "invisible", execution: "render", appearance: "execute" }} onSuccess={(token) => setCaptchaToken(token)} onExpire={() => setCaptchaToken(undefined)} onError={() => setCaptchaToken(undefined)} />}
+            {turnstileSiteKey && !signupVerification && <Turnstile
+              id="rtr-signup-turnstile"
+              ref={turnstileRef}
+              siteKey={turnstileSiteKey}
+              options={{
+                theme: "dark",
+                size: "invisible",
+                execution: "execute",
+                appearance: "execute",
+                retry: "never",
+                refreshExpired: "manual",
+                refreshTimeout: "manual",
+              }}
+              scriptOptions={{
+                onError: () => {
+                  setCaptchaUnavailable(true);
+                  setMessage("Cloudflare security verification could not load. Reload the page and try again.");
+                },
+              }}
+              onLoadScript={() => setCaptchaUnavailable(false)}
+              onSuccess={handleCaptchaSuccess}
+              onExpire={retryCaptcha}
+              onError={handleCaptchaError}
+              onTimeout={retryCaptcha}
+            />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
-          <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
+          {isSignup && turnstileSiteKey && !signupVerification && <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              {captchaToken ? (
+              {captchaUnavailable ? null : captchaToken ? (
                 <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
               ) : (
                 <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
               )}
-              {captchaToken ? (
+              {captchaUnavailable ? (
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "#fca5a5" }}>Security check unavailable</span>
+              ) : captchaToken ? (
                 <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
               ) : (
                 <span style={{ fontSize: "13px", fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" }}>Verifying security...</span>
               )}
             </span>
-            <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>
-          </div>
+            {captchaUnavailable
+              ? <button type="button" className="auth-switch" onClick={() => window.location.reload()}>Reload page</button>
+              : <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>}
+          </div>}
           {isSignup && authLegalLinks}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && captchaUnavailable)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
       </div>
