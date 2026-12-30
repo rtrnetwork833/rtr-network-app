@@ -37,7 +37,7 @@ export async function GET(request: Request) {
       ? {
         id: user.id,
         full_name: data.full_name,
-        email: user.email || data.email || null,
+        email: data.email || user.email || null,
         phone_e164: data.phone_e164,
         rtr_account_number: data.rtr_account_number,
         avatar_url: data.avatar_url,

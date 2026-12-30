@@ -23,6 +23,7 @@ function isAuthStorageKey(key: string) {
 }
 
 function isUserStorageKey(key: string) {
+  if (key === "rtr_last_login_hint") return false;
   const isMarketCache = key.startsWith("rtr-market-") || key.startsWith("rtr-base-token-quotes-");
   return explicitUserStorageKeys.has(key) ||
     key.startsWith("rtr-webauthn-credential:") ||

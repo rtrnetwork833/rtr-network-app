@@ -161,17 +161,17 @@ export default function AccountSettings({
   const [ticketMessage, setTicketMessage] = useState("");
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
-  const credentialStorageKey = `rtr-webauthn-credential:${userId}`;
+  const credentialStorageKey = `rtr-webauthn-credential:${profile?.id ?? userId}`;
 
   useEffect(() => {
     let active = true;
+    let requestUserId: string | null = null;
     void supabase.auth.getSession()
       .then(({ data, error }) => {
         if (error) throw error;
         const session = data.session;
-        if (!session || session.user.id !== userId) {
-          throw new Error("Your active account changed. Please reopen Account Settings.");
-        }
+        if (!session) throw new Error("Please sign in again to load Account Settings.");
+        requestUserId = session.user.id;
         return fetch("/api/profile/settings", {
           headers: { Authorization: `Bearer ${session.access_token}` },
           cache: "no-store",
@@ -181,8 +181,10 @@ export default function AccountSettings({
         if (!response.ok) throw new Error(await readResponseError(response, "Unable to load account settings."));
         const body = await response.json() as { profile?: SettingsProfile | null };
         if (!body.profile) throw new Error("Your profile settings are unavailable.");
-        if (body.profile.id !== userId) throw new Error("The returned profile does not match your active account.");
         if (!active) return;
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!active || sessionData.session?.user.id !== requestUserId) return;
         setProfile(body.profile);
       })
       .catch((error: unknown) => {
@@ -709,7 +711,7 @@ export default function AccountSettings({
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
       const session = sessionData.session;
-      if (!session || session.user.id !== userId) {
+      if (!session || session.user.id !== (profile?.id ?? userId)) {
         throw new Error("Your active account changed. Please reopen Account Settings.");
       }
       const response = await fetch("/api/auth/verify-payment-pin", {
@@ -722,7 +724,7 @@ export default function AccountSettings({
           action: hasPin ? "change" : "setup",
           pin,
           confirmation,
-          userId,
+          userId: session.user.id,
           ...(hasPin ? { currentPin } : {}),
         }),
         cache: "no-store",

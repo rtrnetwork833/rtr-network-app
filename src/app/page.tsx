@@ -62,6 +62,7 @@ import LanguagePickerModal from "@/components/LanguagePickerModal";
 import OfficialDocumentContent from "@/components/OfficialDocumentContent";
 import { getOfficialDocumentTitle, type OfficialDocumentKey } from "@/lib/official-documents";
 import { LANGUAGE_OPTIONS } from "@/lib/languages";
+import { PHONE_COUNTRY_CODES } from "@/lib/phone-number";
 import { useTranslation } from "@/context/LanguageContext";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
@@ -71,6 +72,13 @@ type Profile = {
   avatar_url: string | null;
   total_accrued_balance?: number | string | null;
   last_balance_update?: string | null;
+};
+type LoginMethod = "email" | "phone";
+type LastLoginHint = {
+  lastMethod: LoginMethod;
+  email: string;
+  phone: string;
+  countryCode: string;
 };
 type MarketAsset = { id?: string; symbol: string; name: string; price: number | null; change: number | null; volume?: number | null; marketCap?: number | null; fdv?: number | null; pairAddress?: string; sparkline?: number[]; address?: string; logoURI?: string; totalSupply?: string | null; circulatingSupply?: string | null; decimals?: number };
 type MarketQuote = {
@@ -88,8 +96,7 @@ type MarketTimeframe = "1h" | "24h" | "7d" | "30d" | "1y";
 const supabase = createClient();
 const rtrTokenAbi = [{ name: "balanceOf", type: "function", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "uint256" }] }] as const;
 const totalSupplyAbi = [{ name: "totalSupply", type: "function", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] }] as const;
-const AUTH_EMAIL_STORAGE_KEY = "user_email";
-const LEGACY_AUTH_EMAIL_STORAGE_KEY = "rtr-email";
+const LAST_LOGIN_HINT_STORAGE_KEY = "rtr_last_login_hint";
 const MARKET_CACHE_KEY = "rtr-market-prices-v1";
 const MARKET_QUOTE_CACHE_KEY = "rtr-base-token-quotes-v2";
 const MARKET_CACHE_LIMIT = 100;
@@ -108,6 +115,59 @@ const RTR_TOKEN_DETAILS = {
   circulatingSupply: "2,000,000",
   marketCap: 150000,
 } as const;
+
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function readLastLoginHint(): LastLoginHint | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_LOGIN_HINT_STORAGE_KEY);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return null;
+    const hint = value as Record<string, unknown>;
+    if (hint.lastMethod !== "email" && hint.lastMethod !== "phone") return null;
+    const email = typeof hint.email === "string" ? hint.email.trim().toLowerCase() : "";
+    const phone = typeof hint.phone === "string" ? hint.phone.replace(/\D/g, "").slice(0, 15) : "";
+    const countryCode = typeof hint.countryCode === "string" &&
+      PHONE_COUNTRY_CODES.some(([, code]) => code === hint.countryCode)
+      ? hint.countryCode
+      : "+234";
+    if ((email && !isValidEmail(email)) || (!email && !phone)) return null;
+    return { lastMethod: hint.lastMethod, email, phone, countryCode };
+  } catch (error) {
+    console.error("Unable to load the remembered login identifier:", error);
+    return null;
+  }
+}
+
+function saveLastLoginHint(hint: LastLoginHint) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LAST_LOGIN_HINT_STORAGE_KEY, JSON.stringify(hint));
+  } catch (error) {
+    console.error("Unable to save the remembered login identifier:", error);
+  }
+}
+
+function phoneHintFromProfile(
+  profile: { phone_e164?: string | null; rtr_account_number?: string | null },
+  fallbackPhone: string,
+  fallbackCountryCode: string,
+) {
+  const phoneE164 = profile.phone_e164?.trim() ?? "";
+  const countryCodes = [...new Set(PHONE_COUNTRY_CODES.map(([, code]) => code))]
+    .sort((left, right) => right.length - left.length);
+  const matchedCountryCode = countryCodes.find((code) => phoneE164.startsWith(code));
+  const phone = profile.rtr_account_number?.replace(/\D/g, "").slice(0, 15) ||
+    (matchedCountryCode ? phoneE164.slice(matchedCountryCode.length).replace(/\D/g, "").slice(0, 15) : "") ||
+    fallbackPhone.replace(/\D/g, "").slice(0, 15);
+  const countryCode = matchedCountryCode ??
+    (PHONE_COUNTRY_CODES.some(([, code]) => code === fallbackCountryCode) ? fallbackCountryCode : "+234");
+  return { phone, countryCode };
+}
 const BASE_WETH_ADDRESS = "0x4200000000000000000000000000000000000006";
 const BASE_USDC_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_USDT_ADDRESS = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
@@ -239,39 +299,6 @@ function buildMarketAssets(
   }
 
   return [...coreAssets, ...assetsByAddress.values()];
-}
-
-function readStoredEmail() {
-  if (typeof window === "undefined") return "";
-  try {
-    const validEmail = (value: string | null) => value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : "";
-    const storedEmail = validEmail(window.localStorage.getItem(AUTH_EMAIL_STORAGE_KEY));
-    if (storedEmail) {
-      window.localStorage.removeItem(LEGACY_AUTH_EMAIL_STORAGE_KEY);
-      return storedEmail;
-    }
-
-    const legacyEmail = validEmail(window.localStorage.getItem(LEGACY_AUTH_EMAIL_STORAGE_KEY));
-    if (legacyEmail) window.localStorage.setItem(AUTH_EMAIL_STORAGE_KEY, legacyEmail);
-    window.localStorage.removeItem(LEGACY_AUTH_EMAIL_STORAGE_KEY);
-    return legacyEmail;
-  } catch {
-    return "";
-  }
-}
-
-function saveStoredEmail(value: string) {
-  if (typeof window === "undefined") return;
-  try {
-    const normalizedEmail = value.trim().toLowerCase();
-    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      window.localStorage.setItem(AUTH_EMAIL_STORAGE_KEY, normalizedEmail);
-    } else {
-      window.localStorage.removeItem(AUTH_EMAIL_STORAGE_KEY);
-    }
-  } catch {
-    // Email persistence is optional; authentication uses the in-memory value.
-  }
 }
 
 function readMarketCache(): MarketAsset[] {
@@ -495,6 +522,8 @@ export default function Home() {
     walletIdentity: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [profilePhone, setProfilePhone] = useState<string | null>(null);
+  const [profileAccountNumber, setProfileAccountNumber] = useState<string | null>(null);
   const profileLoadRequestRef = useRef(0);
   const walletIdentityRef = useRef(walletIdentity);
   const previousWalletIdentityRef = useRef<string | null>(null);
@@ -508,6 +537,8 @@ export default function Home() {
   const activeAvatar = profileMatchesActiveIdentity ? avatar : null;
   const activeProfileWalletAddress = profileMatchesActiveIdentity ? activeWalletAddress : null;
   const activeProfileSolanaAddress = profileMatchesActiveIdentity ? solanaAddress : null;
+  const activeProfilePhone = profileMatchesActiveIdentity ? profilePhone : null;
+  const activeProfileAccountNumber = profileMatchesActiveIdentity ? profileAccountNumber : null;
   useEffect(() => {
     walletIdentityRef.current = walletIdentity;
   }, [walletIdentity]);
@@ -519,7 +550,7 @@ export default function Home() {
     try {
       const { data, error: profileError } = await supabase
         .from("profiles")
-        .select("wallet_address, solana_address, full_name, avatar_url, email")
+        .select("wallet_address, solana_address, full_name, avatar_url, email, phone_e164, rtr_account_number")
         .eq("id", sessionUser.id)
         .maybeSingle();
       if (profileError) throw profileError;
@@ -547,6 +578,8 @@ export default function Home() {
           ? data.solana_address.trim()
           : null,
       );
+      setProfilePhone(typeof data?.phone_e164 === "string" ? data.phone_e164 : null);
+      setProfileAccountNumber(typeof data?.rtr_account_number === "string" ? data.rtr_account_number : null);
       setProfileIdentity({
         userId: sessionUser.id,
         email: sessionUser.email ?? null,
@@ -560,6 +593,8 @@ export default function Home() {
       setAvatar(null);
       setActiveWalletAddress(null);
       setSolanaAddress(null);
+      setProfilePhone(null);
+      setProfileAccountNumber(null);
       setError("Unable to load your profile. Please refresh and try again.");
     } finally {
       if (requestId === profileLoadRequestRef.current) setWalletProfileLoading(false);
@@ -576,6 +611,8 @@ export default function Home() {
     setAvatar(null);
     setActiveWalletAddress(null);
     setSolanaAddress(null);
+    setProfilePhone(null);
+    setProfileAccountNumber(null);
     setProfileRefreshRevision((revision) => revision + 1);
     profileLoadRequestRef.current += 1;
     setWalletProfileLoading(true);
@@ -695,6 +732,8 @@ export default function Home() {
       setAvatar(null);
       setActiveWalletAddress(null);
       setSolanaAddress(null);
+      setProfilePhone(null);
+      setProfileAccountNumber(null);
       setWalletProfileLoading(Boolean(sessionUser));
       setProfileRefreshRevision((revision) => revision + 1);
       try {
@@ -988,6 +1027,22 @@ export default function Home() {
   };
 
   async function signOut() {
+    const activeEmail = user?.email?.trim().toLowerCase() ?? "";
+    const previousHint = readLastLoginHint();
+    const identifierPhone = phoneHintFromProfile(
+      { phone_e164: activeProfilePhone, rtr_account_number: activeProfileAccountNumber },
+      previousHint?.email === activeEmail ? previousHint.phone : "",
+      previousHint?.email === activeEmail ? previousHint.countryCode : "+234",
+    );
+    if (activeEmail || identifierPhone.phone) {
+      saveLastLoginHint({
+        lastMethod: previousHint?.email === activeEmail
+          ? previousHint.lastMethod
+          : activeEmail ? "email" : "phone",
+        email: activeEmail,
+        ...identifierPhone,
+      });
+    }
     setPinState("");
     window.dispatchEvent(new Event("rtr-auth-reset"));
     sessionUserIdRef.current = null;
@@ -998,6 +1053,8 @@ export default function Home() {
     setAvatar(null);
     setActiveWalletAddress(null);
     setSolanaAddress(null);
+    setProfilePhone(null);
+    setProfileAccountNumber(null);
     setWalletProfileLoading(false);
     setProfileRefreshRevision((revision) => revision + 1);
     setActivations([]);
@@ -1992,9 +2049,10 @@ function AuthOverlay() {
   const { open } = useAppKit();
   const [profilePreview, setProfilePreview] = useState<Profile | null>(null);
   const [mode, setMode] = useState<"login" | "signup" | "recovery">("login");
-  const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email");
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>("email");
   const [loginCountryCode, setLoginCountryCode] = useState("+234");
   const [loginPhone, setLoginPhone] = useState("");
+  const [loginHint, setLoginHint] = useState<LastLoginHint | null>(null);
   const [signupCountryCode, setSignupCountryCode] = useState("+234");
   const [signupPhone, setSignupPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -2109,17 +2167,6 @@ function AuthOverlay() {
   const paymentPinsMatch = /^\d{6}$/.test(paymentPin) && paymentPin === confirmPaymentPin;
   const canActivateSignup = enteredToken.length === 6 && isConnected && Boolean(address);
 
-  // Load last logged in email on mount
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const lastEmail = window.localStorage.getItem('last_logged_in_email');
-      if (lastEmail) {
-        setEmail(lastEmail);
-      }
-      setAuthPreferencesReady(true);
-    }
-  }, []);
-
   useLayoutEffect(() => {
     if (!authPreferencesReady || mode !== "login" || signupVerification || recoveryVerification) return;
     setPinState("");
@@ -2132,8 +2179,18 @@ function AuthOverlay() {
   useEffect(() => {
     const savedMode = window.sessionStorage.getItem("rtr-auth-view");
     const urlReferral = new URLSearchParams(window.location.search).get("ref")?.trim().toUpperCase() ?? "";
-    setMode(savedMode === "signup" || savedMode === "recovery" ? savedMode : urlReferral ? "signup" : "login");
-    setEmail(readStoredEmail());
+    const initialMode = savedMode === "signup" || savedMode === "recovery"
+      ? savedMode
+      : urlReferral ? "signup" : "login";
+    const hint = readLastLoginHint();
+    setMode(initialMode);
+    setLoginHint(hint);
+    if (initialMode === "login" && hint) {
+      setLoginMethod(hint.lastMethod);
+      setEmail(hint.email);
+      setLoginPhone(hint.phone);
+      setLoginCountryCode(hint.countryCode);
+    }
     setSignupVerification(window.sessionStorage.getItem("rtr-signup-verification") === "true");
     setEmailVisible(window.localStorage.getItem("rtr-email-visible") !== "false");
     window.sessionStorage.removeItem("rtr-signup-email");
@@ -2143,6 +2200,49 @@ function AuthOverlay() {
     }
     setAuthPreferencesReady(true);
   }, []);
+
+  function handleLoginEmailChange(value: string) {
+    setEmail(value);
+    setProfilePreview(null);
+    if (loginHint && value.trim().toLowerCase() !== loginHint.email) setLoginPhone("");
+  }
+
+  function handleLoginPhoneChange(value: string) {
+    const normalizedPhone = value.replace(/\D/g, "").slice(0, 15);
+    setLoginPhone(normalizedPhone);
+    if (
+      loginHint &&
+      (!normalizedPhone ||
+        normalizedPhone !== loginHint.phone ||
+        loginCountryCode !== loginHint.countryCode)
+    ) {
+      setEmail("");
+      setProfilePreview(null);
+    }
+  }
+
+  function handleLoginCountryCodeChange(value: string) {
+    setLoginCountryCode(value);
+    if (loginHint && (loginPhone !== loginHint.phone || value !== loginHint.countryCode)) {
+      setEmail("");
+      setProfilePreview(null);
+    }
+  }
+
+  function switchLoginAccount() {
+    setLoginHint(null);
+    setEmail("");
+    setLoginPhone("");
+    setLoginCountryCode("+234");
+    setPinState("");
+    setProfilePreview(null);
+    setMessage(null);
+    try {
+      window.localStorage.removeItem(LAST_LOGIN_HINT_STORAGE_KEY);
+    } catch (error) {
+      console.error("Unable to clear the remembered login identifier:", error);
+    }
+  }
 
   useEffect(() => {
     if (!authPreferencesReady) return;
@@ -2189,7 +2289,6 @@ function AuthOverlay() {
       setProfilePreview(null);
       setBusy(false);
       setIsUserTyping(false);
-      window.localStorage.removeItem(LEGACY_AUTH_EMAIL_STORAGE_KEY);
       window.sessionStorage.removeItem("rtr-auth-view");
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.sessionStorage.removeItem("rtr-signup-email");
@@ -2298,28 +2397,54 @@ function AuthOverlay() {
      }
      resetCaptcha();
 
-      const { data: authenticatedSession } = await supabase.auth.getSession();
-      const authenticatedEmail = authenticatedSession.session?.user.email?.trim().toLowerCase() || email.trim().toLowerCase();
-
-      // Save email for login memory on successful login
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('last_logged_in_email', authenticatedEmail);
+      const { data: authenticatedSession, error: authenticatedSessionError } = await supabase.auth.getSession();
+      if (authenticatedSessionError) throw authenticatedSessionError;
+      const session = authenticatedSession.session;
+      if (!session) {
+        setMessage("Signed in, but the session could not be restored. Please try again.");
+        return;
       }
 
-      // Fetch wallet address from profile to enable auto-reconnection
+      let hintEmail = session.user.email?.trim().toLowerCase() || email.trim().toLowerCase();
+      let hintPhone = loginMethod === "phone" ? loginPhone : "";
+      let hintCountryCode = loginCountryCode;
       try {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('wallet_address')
-          .eq('id', authenticatedSession.session?.user.id ?? "")
-          .single();
-        
-        if (profile?.wallet_address) {
-          window.localStorage.setItem('saved_wallet_address', profile.wallet_address);
+        const profileResponse = await fetch("/api/profile/settings", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: "no-store",
+        });
+        if (!profileResponse.ok) {
+          throw new Error(`Unable to load the active account profile (HTTP ${profileResponse.status}).`);
         }
-      } catch (err) {
-        console.error('Failed to fetch wallet address:', err);
+        const profileBody = await profileResponse.json() as {
+          profile?: {
+            email?: string | null;
+            phone_e164?: string | null;
+            rtr_account_number?: string | null;
+            wallet_address?: string | null;
+          } | null;
+        };
+        const activeProfile = profileBody.profile;
+        if (activeProfile) {
+          hintEmail = activeProfile.email?.trim().toLowerCase() || hintEmail;
+          const phoneHint = phoneHintFromProfile(activeProfile, hintPhone, hintCountryCode);
+          hintPhone = phoneHint.phone;
+          hintCountryCode = phoneHint.countryCode;
+          if (activeProfile.wallet_address) {
+            window.localStorage.setItem("saved_wallet_address", activeProfile.wallet_address);
+          }
+        }
+      } catch (profileError) {
+        console.error("Failed to fetch the active profile after login:", profileError);
       }
+      const nextLoginHint: LastLoginHint = {
+        lastMethod: loginMethod,
+        email: hintEmail,
+        phone: hintPhone.replace(/\D/g, "").slice(0, 15),
+        countryCode: hintCountryCode,
+      };
+      saveLastLoginHint(nextLoginHint);
+      setLoginHint(nextLoginHint);
 
       if (pinInput.current) pinInput.current.value = "";
       setPinState("");
@@ -2456,7 +2581,6 @@ function AuthOverlay() {
       }
       signupCompleted = true;
       resetCaptcha();
-      saveStoredEmail(normalizedEmail);
       setPinState("");
       setConfirmPin("");
       setPaymentPin("");
@@ -2617,10 +2741,11 @@ function AuthOverlay() {
             <>
               <label>{t("User email")}
                 <div className="email-input-wrap">
-                  <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => { setEmail(event.target.value); setProfilePreview(null); }} onBlur={() => saveStoredEmail(email)} required autoComplete="username" aria-label={t("User email address")} />
+                  <input id="user-email-address" name="user-email-address" type={emailVisible ? "email" : "password"} value={email} onChange={(event) => handleLoginEmailChange(event.target.value)} required autoComplete="username" aria-label={t("User email address")} />
                   <button type="button" className="email-visibility" onClick={() => setEmailVisible((visible) => !visible)} aria-label={emailVisible ? t("Hide email address") : t("Show email address")}>{emailVisible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
                 </div>
               </label>
+              {loginHint && <button type="button" className="login-switch-account" onClick={switchLoginAccount}>{t("Not you? Switch account")}</button>}
               <button type="button" className="login-method-link" onClick={() => { setLoginMethod("phone"); setPinState(""); setMessage(null); }}>{t("Login with Phone / RTR Account Number")}</button>
             </>
           ) : (
@@ -2628,10 +2753,11 @@ function AuthOverlay() {
               <PhoneNumberField
                 id="login-phone"
                 countryCode={loginCountryCode}
-                onCountryCodeChange={setLoginCountryCode}
+                onCountryCodeChange={handleLoginCountryCodeChange}
                 phone={loginPhone}
-                onPhoneChange={setLoginPhone}
+                onPhoneChange={handleLoginPhoneChange}
               />
+              {loginHint && <button type="button" className="login-switch-account" onClick={switchLoginAccount}>{t("Not you? Switch account")}</button>}
               <button type="button" className="login-method-link" onClick={() => { setLoginMethod("email"); setPinState(""); setMessage(null); }}>{t("Login with Email")}</button>
             </>
           )}
@@ -2700,7 +2826,7 @@ function AuthOverlay() {
         <p>{isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard."}</p>
         <form autoComplete="off" onSubmit={submit}>
           {isSignup && <label>{t("Full name")}<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
-          <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => saveStoredEmail(email)} required autoComplete="email" /></label>
+          <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" /></label>
           {isSignup && <PhoneNumberField
             id="signup-phone"
             countryCode={signupCountryCode}

@@ -953,6 +953,8 @@ button { font: inherit; }
 .login-method-toggle button { min-height: 39px; padding: 0 9px; color: #94A3B8; background: transparent; border: 0; border-radius: 9px; font-size: 12px; font-weight: 650; cursor: pointer; transition: color .16s ease, background .16s ease, box-shadow .16s ease; }
 .login-method-toggle button.active { color: #FFFFFF; background: linear-gradient(135deg, #2563EB, #1D4ED8); box-shadow: 0 4px 13px rgba(37, 99, 235, 0.27); }
 .login-method-link { justify-self: center; padding: 0; border: 0; background: transparent; font-size: 11px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.login-switch-account { display: block; margin: 3px 0 7px auto; padding: 2px 0; color: #94A3B8; background: transparent; border: 0; font-size: 10px; line-height: 1.4; cursor: pointer; }
+.login-switch-account:hover, .login-switch-account:focus-visible { color: #BFDBFE; text-decoration: underline; text-underline-offset: 3px; outline: none; }
 .phone-field { display: grid; gap: 7px; }
 .phone-field > label { margin: 0; }
 .phone-input-row { display: grid; grid-template-columns: minmax(100px, 38%) minmax(0, 1fr); gap: 8px; }
