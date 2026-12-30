@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   }
   const { data, error } = await serviceClient
     .from("profiles")
-    .select("full_name, email, rtr_account_number, avatar_url, preferred_language, payment_pin_hash, webauthn_credential_id, biometric_pay_enabled")
+    .select("full_name, email, phone_e164, rtr_account_number, avatar_url, preferred_language, payment_pin_hash, webauthn_credential_id, biometric_pay_enabled")
     .eq("id", user.id)
     .maybeSingle();
   if (error) {
@@ -37,6 +37,7 @@ export async function GET(request: Request) {
       ? {
           full_name: data.full_name,
           email: data.email || user.email || null,
+          phone_e164: data.phone_e164,
           rtr_account_number: data.rtr_account_number,
           avatar_url: data.avatar_url,
           preferred_language: data.preferred_language || "English",

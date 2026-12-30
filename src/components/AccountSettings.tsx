@@ -54,6 +54,7 @@ function totpQrImageSource(qrCode: string) {
 type SettingsProfile = {
   full_name: string | null;
   email: string | null;
+  phone_e164: string | null;
   rtr_account_number: string | null;
   avatar_url: string | null;
   preferred_language: string;
@@ -85,9 +86,6 @@ type SecuritySubView =
 
 type AccountSettingsProps = {
   userId: string;
-  email: string | null;
-  profileName: string | null;
-  avatar: string | null;
   onBack: () => void;
   onSignOut: () => void;
   onAvatarChanged: (url: string) => void;
@@ -112,9 +110,6 @@ function imageBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
 
 export default function AccountSettings({
   userId,
-  email,
-  profileName,
-  avatar,
   onBack,
   onSignOut,
   onAvatarChanged,
@@ -167,7 +162,18 @@ export default function AccountSettings({
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/profile/settings", { cache: "no-store" })
+    void supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (error) throw error;
+        const session = data.session;
+        if (!session || session.user.id !== userId) {
+          throw new Error("Your active account changed. Please reopen Account Settings.");
+        }
+        return fetch("/api/profile/settings", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: "no-store",
+        });
+      })
       .then(async (response) => {
         if (!response.ok) throw new Error(await readResponseError(response, "Unable to load account settings."));
         const body = await response.json() as { profile?: SettingsProfile | null };
@@ -179,7 +185,7 @@ export default function AccountSettings({
         if (active) setProfileError(error instanceof Error ? error.message : "Unable to load account settings.");
       });
     return () => { active = false; };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     if (selectedAction !== "two_factor" && selectedAction !== "biometric" && selectedAction !== "payment_settings") return;
@@ -219,9 +225,10 @@ export default function AccountSettings({
   );
   const biometricPayEnabled = profile?.biometric_pay_enabled === true;
   const accountNumber = profile?.rtr_account_number?.trim() || null;
-  const displayName = profile?.full_name?.trim() || profileName || "RTR Network member";
-  const displayEmail = profile?.email || email || "Email unavailable";
-  const displayAvatar = profile?.avatar_url || avatar;
+  const displayName = profile?.full_name?.trim() || "RTR Network member";
+  const displayEmail = profile?.email || "Email unavailable";
+  const displayPhone = profile?.phone_e164?.trim() || null;
+  const displayAvatar = profile?.avatar_url || null;
 
   function openAction(action: SettingsAction) {
     setSelectedAction(action);
@@ -695,13 +702,23 @@ export default function AccountSettings({
     setMessage(null);
     try {
       const hasPin = profile?.hasPaymentPin === true;
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const session = sessionData.session;
+      if (!session || session.user.id !== userId) {
+        throw new Error("Your active account changed. Please reopen Account Settings.");
+      }
       const response = await fetch("/api/auth/verify-payment-pin", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           action: hasPin ? "change" : "setup",
           pin,
           confirmation,
+          userId,
           ...(hasPin ? { currentPin } : {}),
         }),
         cache: "no-store",
@@ -747,7 +764,7 @@ export default function AccountSettings({
 
   async function sendPaymentPinRecoveryCode() {
     if (busy) return;
-    const recoveryEmail = profile?.email?.trim().toLowerCase() || email?.trim().toLowerCase() || "";
+    const recoveryEmail = profile?.email?.trim().toLowerCase() || "";
     if (!recoveryEmail) {
       setMessage("A verified account email is required.");
       return;
@@ -1084,7 +1101,7 @@ export default function AccountSettings({
       <div className="settings-detail-content">
         <div className="settings-hub-options">
           {renderSecurityHubCard(
-            profile?.hasPaymentPin ? "Change Payment PIN" : "Create Payment PIN",
+            "Change Payment PIN",
             profile?.hasPaymentPin
               ? "Verify your current Payment PIN and choose a new one."
               : "Create a 6-digit Payment PIN.",
@@ -1514,6 +1531,7 @@ export default function AccountSettings({
           <span className="eyebrow">{t("ACCOUNT SECURITY")}</span>
           <h1 data-no-translate>{displayName}</h1>
           <p data-no-translate>{displayEmail}</p>
+          {displayPhone && <p data-no-translate>{displayPhone}</p>}
           {accountNumber && (
             <button className="settings-account-number" type="button" onClick={() => void copyAccountNumber()}>
               <span>{t("RTR Account Number")} · {accountNumber}</span>

@@ -8,6 +8,7 @@ type RequestBody = {
   pin?: unknown;
   confirmation?: unknown;
   currentPin?: unknown;
+  userId?: unknown;
 };
 
 export async function POST(request: Request) {
@@ -16,17 +17,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const sessionClient = await createClient();
-  const { data: { user }, error: authError } = await sessionClient.auth.getUser();
-  if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  }
-
   let body: RequestBody;
   try {
     body = await request.json() as RequestBody;
   } catch {
     return NextResponse.json({ error: "Enter a valid Payment PIN request." }, { status: 400 });
+  }
+
+  const sessionClient = await createClient();
+  const accessToken = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const { data: { user }, error: authError } = accessToken
+    ? await sessionClient.auth.getUser(accessToken)
+    : await sessionClient.auth.getUser();
+  if (authError || !user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (body.userId !== undefined && body.userId !== user.id) {
+    return NextResponse.json({ error: "The active account does not match this Payment PIN request." }, { status: 403 });
   }
 
   const serviceClient = createServiceRoleClient();
@@ -47,7 +54,9 @@ export async function POST(request: Request) {
   const hasPaymentPin = typeof profile?.payment_pin_hash === "string";
   if (body.action === "status") {
     return NextResponse.json({
+      hasPin: hasPaymentPin,
       hasPaymentPin,
+      valid: true,
       biometricPayEnabled: profile?.biometric_pay_enabled === true &&
         typeof profile.webauthn_credential_id === "string",
       credentialId: profile?.webauthn_credential_id ?? null,
@@ -66,7 +75,7 @@ export async function POST(request: Request) {
         { status: result.status },
       );
     }
-    return NextResponse.json({ verified: true });
+    return NextResponse.json({ hasPin: hasPaymentPin, valid: true, verified: true });
   }
 
   if (body.action !== "setup" && body.action !== "change") {
@@ -110,5 +119,5 @@ export async function POST(request: Request) {
   }
 
   clearFailures(attemptKey);
-  return NextResponse.json({ verified: true });
+  return NextResponse.json({ hasPin: true, valid: true, verified: true });
 }

@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { usePathname, useRouter } from "next/navigation";
-import type { User } from "@supabase/supabase-js";
+import type { Session, User } from "@supabase/supabase-js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cycleSecondsForTier, FREE_CYCLE_SECONDS, FREE_TIER } from "@/lib/mining";
 import { createClient } from "@/lib/supabase/client";
@@ -454,11 +454,6 @@ function MarketTokenLogo({ asset, large = false }: { asset: MarketAsset; large?:
   );
 }
 
-function displayNameFromUser(user: User | null) {
-  const displayName = user?.user_metadata?.display_name;
-  return typeof displayName === "string" && displayName.trim() ? displayName.trim() : null;
-}
-
 export default function Home() {
   const pathname = usePathname();
   const router = useRouter();
@@ -489,6 +484,7 @@ export default function Home() {
   const [balanceLoadedAt, setBalanceLoadedAt] = useState<number | null>(null);
   const [marketCacheReady, setMarketCacheReady] = useState(false);
   const [email, setEmail] = useState("");
+  const [profileRefreshRevision, setProfileRefreshRevision] = useState(0);
   const marketQuery = useQuery({
     queryKey: ["market-assets"],
     queryFn: fetchMarketRows,
@@ -576,9 +572,11 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
+    let receivedAuthEvent = false;
     let walletRequestId = 0;
-    const loadWalletAddress = async (sessionUser: User | null) => {
+    const loadWalletAddress = async (session: Session | null) => {
       const requestId = ++walletRequestId;
+      const sessionUser = session?.user ?? null;
       setActiveWalletAddress(null);
       setSolanaAddress(null);
       setWalletProfileLoading(Boolean(sessionUser));
@@ -587,14 +585,16 @@ export default function Home() {
       try {
         const { data, error: walletError } = await supabase
           .from("profiles")
-          .select("wallet_address, solana_address")
+          .select("wallet_address, solana_address, full_name, avatar_url, email")
           .eq("id", sessionUser.id)
           .maybeSingle();
         if (walletError) throw walletError;
         if (cancelled || requestId !== walletRequestId) return;
-        console.log("Fetched address:", data?.wallet_address);
         const walletAddress = data?.wallet_address;
         const profileSolanaAddress = data?.solana_address;
+        setProfileName(typeof data?.full_name === "string" ? data.full_name.trim() || null : null);
+        setAvatar(typeof data?.avatar_url === "string" ? data.avatar_url.trim() || null : null);
+        setEmail(typeof data?.email === "string" ? data.email : sessionUser.email ?? "");
         setActiveWalletAddress(
           typeof walletAddress === "string" && isAddress(walletAddress)
             ? getAddress(walletAddress)
@@ -613,40 +613,61 @@ export default function Home() {
         setSolanaAddress(null);
         setWalletProfileLoading(false);
         setError("Unable to load your profile wallet address.");
+        setProfileName(null);
+        setAvatar(null);
       }
     };
 
-    // Apply a session exactly once per user id. getSession() and
-    // onAuthStateChange(INITIAL_SESSION) both deliver the same session with
-    // different object identities - without this guard each delivery retriggers
-    // the profile effect and cancels the in-flight balance RPC.
-    const applySession = (sessionUser: User | null) => {
+    // Ignore duplicate initial session delivery, but refresh profile data for
+    // explicit sign-in and user-update events even when the user ID is unchanged.
+    const applySession = (session: Session | null, refreshProfile = false) => {
+      const sessionUser = session?.user ?? null;
       const nextUserId = sessionUser?.id ?? null;
-      if (sessionUserIdRef.current === nextUserId) return;
+      const previousUserId = sessionUserIdRef.current ?? null;
+      const accountChanged = sessionUserIdRef.current !== nextUserId;
+      if (!accountChanged && !refreshProfile) return;
       sessionUserIdRef.current = nextUserId;
-      void loadWalletAddress(sessionUser);
-      setUser(sessionUser);
-      setProfileName(displayNameFromUser(sessionUser));
-      setBalance(null);
-      setBalanceLoadedAt(null);
-      setProfileLoading(Boolean(sessionUser));
+      setProfileName(null);
+      setAvatar(null);
+      setEmail(sessionUser?.email ?? "");
+      setActiveWalletAddress(null);
+      setSolanaAddress(null);
+      setWalletProfileLoading(Boolean(sessionUser));
+      setProfileRefreshRevision((revision) => revision + 1);
+      try {
+        window.localStorage.removeItem("saved_wallet_address");
+        if (previousUserId && previousUserId !== nextUserId) {
+          window.localStorage.removeItem(`rtr-webauthn-credential:${previousUserId}`);
+        }
+      } catch (storageError) {
+        console.warn("Unable to clear the previous account's local profile cache:", storageError);
+      }
+      if (accountChanged) {
+        setUser(sessionUser);
+        setBalance(null);
+        setBalanceLoadedAt(null);
+        setProfileLoading(Boolean(sessionUser));
+        setActivations([]);
+        setReferralCommissions(0);
+      }
+      void loadWalletAddress(session);
       setAuthLoading(false);
-      if (!sessionUser) setActivations([]);
     };
 
     void supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (sessionError) throw sessionError;
-      if (cancelled) return;
-      applySession(data.session?.user ?? null);
+      if (cancelled || receivedAuthEvent) return;
+      applySession(data.session ?? null);
     }).catch((sessionError: unknown) => {
       if (cancelled) return;
       console.error("Failed to restore Supabase session:", sessionError);
       setAuthLoading(false);
       setError("Unable to restore your session. Please refresh and try again.");
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
-      applySession(session?.user ?? null);
+      receivedAuthEvent = true;
+      applySession(session, event === "SIGNED_IN" || event === "USER_UPDATED");
     });
     // Failsafe: never hold the splash screen hostage if session restore stalls.
     const authTimer = window.setTimeout(() => {
@@ -883,12 +904,18 @@ export default function Home() {
   };
 
   async function signOut() {
+    const signedOutUserId = sessionUserIdRef.current ?? user?.id ?? null;
     setPinState("");
     window.dispatchEvent(new Event("rtr-auth-reset"));
     sessionUserIdRef.current = null;
     setUser(null);
     setProfileName(null);
     setAvatar(null);
+    setEmail("");
+    setActiveWalletAddress(null);
+    setSolanaAddress(null);
+    setWalletProfileLoading(false);
+    setProfileRefreshRevision((revision) => revision + 1);
     setActivations([]);
     setReferralCommissions(0);
     setBalance(0);
@@ -906,6 +933,9 @@ export default function Home() {
       window.localStorage.removeItem("rtr-deposit-modal-open");
       window.localStorage.removeItem("rtr-deposit-modal-step");
       window.localStorage.removeItem("saved_wallet_address");
+      if (signedOutUserId) {
+        window.localStorage.removeItem(`rtr-webauthn-credential:${signedOutUserId}`);
+      }
       window.localStorage.removeItem(LEGACY_AUTH_EMAIL_STORAGE_KEY);
       window.localStorage.removeItem("rtr-balance-visible");
       window.sessionStorage.removeItem("rtr-auth-view");
@@ -919,10 +949,8 @@ export default function Home() {
   if (!user) return <AuthOverlay />;
   if (pathname === "/settings") return (
     <AccountSettingsScreen
+      key={`${user.id}:${profileRefreshRevision}`}
       userId={user.id}
-      email={user.email ?? null}
-      profileName={profileName}
-      avatar={avatar}
       onBack={() => router.push("/")}
       onSignOut={signOut}
       onAvatarChanged={setAvatar}
@@ -1790,7 +1818,14 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
               <button
                 className="tier-button"
                 disabled={freeButtonDisabled}
-                onClick={() => void requirePaymentPin((paymentPin) => onPurchase(tier, paymentPin))}
+                onClick={() => {
+                  const startPurchase = (paymentPin: string) => onPurchase(tier, paymentPin);
+                  if (Number(tier[1]) > 0) {
+                    void requirePaymentPin(startPurchase);
+                  } else {
+                    void onPurchase(tier, "");
+                  }
+                }}
               >
                 {t(buttonLabel)}
                 {!(isFreeTier && isFreeNodeActive) && <ArrowUpRight size={16} />}
