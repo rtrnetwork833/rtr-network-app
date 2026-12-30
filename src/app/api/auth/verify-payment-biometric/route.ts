@@ -3,6 +3,7 @@ import {
   createBiometricPaymentToken,
   createServiceRoleClient,
 } from "@/lib/auth/payment-pin";
+import { getActiveSession } from "@/lib/auth/active-session";
 import { createClient } from "@/lib/supabase/server";
 
 type PasskeyAssertion = Parameters<
@@ -39,10 +40,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const sessionClient = await createClient();
-  const { data: { user }, error: authError } = await sessionClient.auth.getUser();
+  const { user, supabase: sessionClient, sessionMatches, status, error: authError } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json({ error: "Authentication required." }, { status });
+  }
+  if (!sessionMatches) {
+    return NextResponse.json({ error: "Your active account session is out of sync. Please sign in again." }, { status: 409 });
   }
 
   let body: unknown;

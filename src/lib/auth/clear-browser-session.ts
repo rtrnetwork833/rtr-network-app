@@ -36,6 +36,7 @@ export function clearUserBrowserSession(options: {
   preserveAuth?: boolean;
   preserveWallet?: boolean;
   preserveUserId?: string;
+  clearAll?: boolean;
 } = {}): string[] {
   const failures: string[] = [];
 
@@ -44,7 +45,8 @@ export function clearUserBrowserSession(options: {
   try {
     for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
       const key = window.localStorage.key(index);
-      if (!key || !isUserStorageKey(key)) continue;
+      if (!key || key === "rtr_last_login_hint") continue;
+      if (!options.clearAll && !isUserStorageKey(key)) continue;
       if (options.preserveAuth && isAuthStorageKey(key)) continue;
       if (options.preserveWallet && isWalletStorageKey(key)) continue;
       if (options.preserveUserId && key === `rtr-webauthn-credential:${options.preserveUserId}`) continue;

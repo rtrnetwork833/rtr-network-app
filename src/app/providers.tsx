@@ -97,6 +97,33 @@ function AuthSessionCacheBoundary() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
 
+      if (session && ['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+        void fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accessToken: session.access_token, event }),
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then((response) => {
+          if (!response.ok) {
+            if (response.status === 409 && event === 'INITIAL_SESSION') {
+              return fetch('/api/auth/session', { cache: 'no-store', credentials: 'same-origin' })
+                .then((activeResponse) => activeResponse.json())
+                .then((payload: { user?: { id?: string } }) => {
+                  if (payload.user?.id && payload.user.id !== session.user.id) {
+                    return supabase.auth.signOut({ scope: 'local' });
+                  }
+                  throw new Error('Active session sync returned HTTP 409.');
+                });
+            }
+            throw new Error(`Active session sync returned HTTP ${response.status}.`);
+          }
+          return undefined;
+        }).catch((error: unknown) => {
+          console.error('Unable to synchronize the active account session:', error);
+        });
+      }
+
       if (event === 'SIGNED_OUT') {
         queryClient.clear();
         window.dispatchEvent(new Event('rtr-auth-reset'));
@@ -105,7 +132,7 @@ function AuthSessionCacheBoundary() {
             console.error('Wallet disconnect during session cleanup failed:', error);
           })
           .finally(() => {
-            const failures = clearUserBrowserSession();
+            const failures = clearUserBrowserSession({ clearAll: true });
             if (failures.length) console.error('Some browser session keys could not be removed:', failures);
           });
         return;

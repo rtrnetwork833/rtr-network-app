@@ -1,28 +1,16 @@
 import { getAddress, isAddress } from "viem";
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/auth/payment-pin";
+import { getActiveSession, noStoreHeaders } from "@/lib/auth/active-session";
 
-type TransactionType = "deposit" | "swap" | "withdrawal";
-type TransactionStatus = "pending" | "completed";
-type TransactionPlatform = "Meld" | "Native";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
-async function getAuthenticatedUser() {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error) throw error;
-  return { supabase, user };
-}
-
-export async function GET() {
-  let supabase;
-  let user;
-  try {
-    ({ supabase, user } = await getAuthenticatedUser());
-  } catch (error) {
-    console.error("Unable to authenticate transaction history request:", error);
-    return NextResponse.json({ error: "Unable to verify your session." }, { status: 500 });
-  }
-  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+export async function GET(request: Request) {
+  const { user, status } = await getActiveSession(request);
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status, headers: noStoreHeaders() });
+  const supabase = createServiceRoleClient();
+  if (!supabase) return NextResponse.json({ error: "Transaction history is unavailable." }, { status: 503, headers: noStoreHeaders() });
 
   const { data, error } = await supabase
     .from("transactions")
@@ -31,34 +19,29 @@ export async function GET() {
 
   if (error) {
     console.error("Unable to load transaction history:", error);
-    return NextResponse.json({ error: "Unable to load transaction history." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to load transaction history." }, { status: 500, headers: noStoreHeaders() });
   }
-  return NextResponse.json({ transactions: data ?? [] });
+  return NextResponse.json({ transactions: data ?? [] }, { headers: noStoreHeaders() });
 }
 
 export async function POST(request: Request) {
-  let supabase;
-  let user;
-  try {
-    ({ supabase, user } = await getAuthenticatedUser());
-  } catch (error) {
-    console.error("Unable to authenticate transaction logging request:", error);
-    return NextResponse.json({ error: "Unable to verify your session." }, { status: 500 });
-  }
-  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  const { user, status: authStatus } = await getActiveSession(request);
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: authStatus, headers: noStoreHeaders() });
+  const supabase = createServiceRoleClient();
+  if (!supabase) return NextResponse.json({ error: "Transaction logging is unavailable." }, { status: 503, headers: noStoreHeaders() });
 
   const body: unknown = await request.json().catch(() => null);
   if (typeof body !== "object" || body === null) {
-    return NextResponse.json({ error: "A valid transaction payload is required." }, { status: 400 });
+    return NextResponse.json({ error: "A valid transaction payload is required." }, { status: 400, headers: noStoreHeaders() });
   }
 
-  const { transactionType, status, platform } = body as Record<string, unknown>;
+  const { transactionType, status: transactionStatus, platform } = body as Record<string, unknown>;
   if (
-    !["deposit", "swap", "withdrawal"].includes(String(transactionType)) ||
-    !["pending", "completed"].includes(String(status)) ||
-    !["Meld", "Native"].includes(String(platform))
+    (transactionType !== "deposit" && transactionType !== "swap" && transactionType !== "withdrawal") ||
+    (transactionStatus !== "pending" && transactionStatus !== "completed") ||
+    (platform !== "Meld" && platform !== "Native")
   ) {
-    return NextResponse.json({ error: "The transaction details are invalid." }, { status: 400 });
+    return NextResponse.json({ error: "The transaction details are invalid." }, { status: 400, headers: noStoreHeaders() });
   }
 
   const { data: profile, error: profileError } = await supabase
@@ -68,10 +51,10 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (profileError) {
     console.error("Unable to load profile wallet for transaction:", profileError);
-    return NextResponse.json({ error: "Unable to load your profile wallet." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to load your profile wallet." }, { status: 500, headers: noStoreHeaders() });
   }
   if (!profile?.wallet_address || !isAddress(profile.wallet_address)) {
-    return NextResponse.json({ error: "A valid profile wallet is required to log transactions." }, { status: 400 });
+    return NextResponse.json({ error: "A valid profile wallet is required to log transactions." }, { status: 400, headers: noStoreHeaders() });
   }
 
   const { error } = await supabase
@@ -79,14 +62,14 @@ export async function POST(request: Request) {
     .insert({
       user_id: user.id,
       wallet_address: getAddress(profile.wallet_address),
-      transaction_type: transactionType as TransactionType,
-      status: status as TransactionStatus,
-      platform: platform as TransactionPlatform,
+      transaction_type: transactionType,
+      status: transactionStatus,
+      platform,
     });
 
   if (error) {
     console.error("Unable to create profile transaction:", error);
-    return NextResponse.json({ error: "Unable to record this transaction." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to record this transaction." }, { status: 500, headers: noStoreHeaders() });
   }
-  return NextResponse.json({ logged: true }, { status: 201 });
+  return NextResponse.json({ logged: true }, { status: 201, headers: noStoreHeaders() });
 }

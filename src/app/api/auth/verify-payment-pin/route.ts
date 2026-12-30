@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { checkPaymentPin, createServiceRoleClient, hashPaymentPin } from "@/lib/auth/payment-pin";
 import { clearFailures, clientKey } from "@/lib/auth/login-rate-limit";
-import { createClient } from "@/lib/supabase/server";
+import { getActiveSession, noStoreHeaders } from "@/lib/auth/active-session";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 type RequestBody = {
   action?: unknown;
@@ -24,21 +27,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Enter a valid Payment PIN request." }, { status: 400 });
   }
 
-  const sessionClient = await createClient();
-  const accessToken = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-  const { data: { user }, error: authError } = accessToken
-    ? await sessionClient.auth.getUser(accessToken)
-    : await sessionClient.auth.getUser();
+  const { user, status, error: authError } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json({ error: "Authentication required." }, { status, headers: noStoreHeaders() });
   }
   if (body.userId !== undefined && body.userId !== user.id) {
-    return NextResponse.json({ error: "The active account does not match this Payment PIN request." }, { status: 403 });
+    return NextResponse.json({ error: "The active account does not match this Payment PIN request." }, { status: 403, headers: noStoreHeaders() });
   }
 
   const serviceClient = createServiceRoleClient();
   if (!serviceClient) {
-    return NextResponse.json({ error: "Payment PIN verification is unavailable." }, { status: 503 });
+    return NextResponse.json({ error: "Payment PIN verification is unavailable." }, { status: 503, headers: noStoreHeaders() });
   }
 
   const { data: profile, error: profileError } = await serviceClient
@@ -48,7 +47,7 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (profileError) {
     console.error("Payment PIN profile lookup failed:", profileError);
-    return NextResponse.json({ error: "Unable to load your Payment PIN status." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to load your Payment PIN status." }, { status: 500, headers: noStoreHeaders() });
   }
 
   const hasPaymentPin = typeof profile?.payment_pin_hash === "string";
@@ -60,7 +59,7 @@ export async function POST(request: Request) {
       biometricPayEnabled: profile?.biometric_pay_enabled === true &&
         typeof profile.webauthn_credential_id === "string",
       credentialId: profile?.webauthn_credential_id ?? null,
-    });
+    }, { headers: noStoreHeaders() });
   }
 
   const attemptKey = clientKey(request, `payment-pin:${user.id}`);
@@ -75,7 +74,7 @@ export async function POST(request: Request) {
         { status: result.status },
       );
     }
-    return NextResponse.json({ hasPin: hasPaymentPin, valid: true, verified: true });
+    return NextResponse.json({ hasPin: hasPaymentPin, valid: true, verified: true }, { headers: noStoreHeaders() });
   }
 
   if (body.action !== "setup" && body.action !== "change") {
@@ -119,5 +118,5 @@ export async function POST(request: Request) {
   }
 
   clearFailures(attemptKey);
-  return NextResponse.json({ hasPin: true, valid: true, verified: true });
+  return NextResponse.json({ hasPin: true, valid: true, verified: true }, { headers: noStoreHeaders() });
 }

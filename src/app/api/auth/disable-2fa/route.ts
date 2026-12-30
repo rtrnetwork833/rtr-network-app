@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkPaymentPin, createServiceRoleClient } from "@/lib/auth/payment-pin";
 import { INVALID_TOTP_CODE_MESSAGE } from "@/lib/auth/totp";
-import { createClient } from "@/lib/supabase/server";
+import { getActiveSession } from "@/lib/auth/active-session";
 
 type RequestBody = {
   factorId?: unknown;
@@ -16,10 +16,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { user, supabase, sessionMatches, status, error: authError } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json({ error: "Authentication required." }, { status });
+  }
+  if (!sessionMatches) {
+    return NextResponse.json({ error: "Your active account session is out of sync. Please sign in again." }, { status: 409 });
   }
 
   let body: RequestBody;

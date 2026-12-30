@@ -717,9 +717,43 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     let receivedAuthEvent = false;
+    let sessionValidationGeneration = 0;
     // Ignore duplicate initial session delivery, but refresh profile data for
     // explicit sign-in and user-update events even when the user ID is unchanged.
-    const applySession = (session: Session | null, forceProfileRefresh = false) => {
+    const applySession = async (session: Session | null, forceProfileRefresh = false) => {
+      const requestGeneration = ++sessionValidationGeneration;
+      if (session) {
+        try {
+          const response = await fetch("/api/auth/session", {
+            cache: "no-store",
+            credentials: "same-origin",
+          });
+          const payload = await response.json().catch(() => ({})) as { user?: { id?: string } };
+          if (cancelled || requestGeneration !== sessionValidationGeneration) return;
+          if (!response.ok || payload.user?.id !== session.user.id) {
+            console.error("Browser session does not match the active server account.");
+            await applySession(null, true);
+            window.setTimeout(() => {
+              void supabase.auth.getSession().then(({ data }) => {
+                if (data.session?.user.id === session.user.id) {
+                  return supabase.auth.signOut({ scope: "local" });
+                }
+                return undefined;
+              }).catch((signOutError: unknown) => {
+                console.error("Unable to clear the mismatched browser session:", signOutError);
+              });
+            }, 0);
+            return;
+          }
+        } catch (sessionValidationError) {
+          if (cancelled || requestGeneration !== sessionValidationGeneration) return;
+          console.error("Unable to validate the active server account:", sessionValidationError);
+          await applySession(null, true);
+          return;
+        }
+      }
+      if (cancelled || requestGeneration !== sessionValidationGeneration) return;
+
       const sessionUser = session?.user ?? null;
       const nextUserId = sessionUser?.id ?? null;
       const previousUserId = sessionUserIdRef.current ?? null;
@@ -767,7 +801,7 @@ export default function Home() {
     void supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (sessionError) throw sessionError;
       if (cancelled || receivedAuthEvent) return;
-      applySession(data.session ?? null);
+      void applySession(data.session ?? null);
     }).catch((sessionError: unknown) => {
       if (cancelled) return;
       console.error("Failed to restore Supabase session:", sessionError);
@@ -777,7 +811,7 @@ export default function Home() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
       receivedAuthEvent = true;
-      applySession(session, event === "SIGNED_IN" || event === "USER_UPDATED");
+      void applySession(session, event === "SIGNED_IN" || event === "USER_UPDATED");
     });
     // Failsafe: never hold the splash screen hostage if session restore stalls.
     const authTimer = window.setTimeout(() => {
@@ -1090,7 +1124,7 @@ export default function Home() {
       console.error("Wagmi wallet logout failed:", walletError);
     } finally {
       queryClient.clear();
-      const storageFailures = clearUserBrowserSession();
+      const storageFailures = clearUserBrowserSession({ clearAll: true });
       if (storageFailures.length) {
         console.error("Some browser session keys could not be removed:", storageFailures);
       }

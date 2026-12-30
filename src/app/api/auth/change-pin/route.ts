@@ -8,7 +8,7 @@ import {
   PIN_LOCKOUT_WINDOW_SECONDS,
   recordFailure,
 } from "@/lib/auth/login-rate-limit";
-import { createClient } from "@/lib/supabase/server";
+import { getActiveSession } from "@/lib/auth/active-session";
 
 type RequestBody = {
   currentPin?: unknown;
@@ -21,10 +21,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
 
-  const sessionClient = await createClient();
-  const { data: { user }, error: authError } = await sessionClient.auth.getUser();
+  const { user, status, error: authError } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json({ error: "Authentication required." }, { status });
   }
 
   let body: RequestBody;

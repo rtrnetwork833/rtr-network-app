@@ -1,26 +1,23 @@
 import { NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/auth/payment-pin";
-import { createClient } from "@/lib/supabase/server";
+import { getActiveSession, noStoreHeaders } from "@/lib/auth/active-session";
 import { isPreferredLanguage } from "@/lib/languages";
 
-async function getAuthenticatedUser(request: Request) {
-  const sessionClient = await createClient();
-  const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-  const { data: { user }, error } = token
-    ? await sessionClient.auth.getUser(token)
-    : await sessionClient.auth.getUser();
-  return { user, error };
-}
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export async function GET(request: Request) {
-  const { user, error: authError } = await getAuthenticatedUser(request);
+  const { user, error: authError, status } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json(
+      { error: status === 409 ? "The active account does not match this request. Refresh your session and try again." : "Authentication required." },
+      { status, headers: noStoreHeaders() },
+    );
   }
 
   const serviceClient = createServiceRoleClient();
   if (!serviceClient) {
-    return NextResponse.json({ error: "Profile settings are unavailable." }, { status: 503 });
+    return NextResponse.json({ error: "Profile settings are unavailable." }, { status: 503, headers: noStoreHeaders() });
   }
   const { data, error } = await serviceClient
     .from("profiles")
@@ -29,7 +26,7 @@ export async function GET(request: Request) {
     .maybeSingle();
   if (error) {
     console.error("Profile settings lookup failed:", error);
-    return NextResponse.json({ error: "Unable to load account settings." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to load account settings." }, { status: 500, headers: noStoreHeaders() });
   }
 
   return NextResponse.json({
@@ -37,7 +34,7 @@ export async function GET(request: Request) {
       ? {
         id: user.id,
         full_name: data.full_name,
-        email: data.email || user.email || null,
+        email: user.email || data.email || null,
         phone_e164: data.phone_e164,
         rtr_account_number: data.rtr_account_number,
         avatar_url: data.avatar_url,
@@ -50,35 +47,38 @@ export async function GET(request: Request) {
         biometric_pay_enabled: data.biometric_pay_enabled === true,
         }
       : null,
-  });
+  }, { headers: noStoreHeaders() });
 }
 
 export async function PATCH(request: Request) {
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) {
-    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403, headers: noStoreHeaders() });
   }
 
-  const { user, error: authError } = await getAuthenticatedUser(request);
+  const { user, error: authError, status } = await getActiveSession(request);
   if (authError || !user) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return NextResponse.json(
+      { error: status === 409 ? "The active account does not match this request. Refresh your session and try again." : "Authentication required." },
+      { status, headers: noStoreHeaders() },
+    );
   }
 
   let body: { preferred_language?: unknown; biometric_pay_enabled?: unknown };
   try {
     body = await request.json() as { preferred_language?: unknown; biometric_pay_enabled?: unknown };
   } catch {
-    return NextResponse.json({ error: "Enter a valid profile settings update." }, { status: 400 });
+    return NextResponse.json({ error: "Enter a valid profile settings update." }, { status: 400, headers: noStoreHeaders() });
   }
 
   const serviceClient = createServiceRoleClient();
   if (!serviceClient) {
-    return NextResponse.json({ error: "Profile settings are unavailable." }, { status: 503 });
+    return NextResponse.json({ error: "Profile settings are unavailable." }, { status: 503, headers: noStoreHeaders() });
   }
 
   if (Object.prototype.hasOwnProperty.call(body, "biometric_pay_enabled")) {
     if (typeof body.biometric_pay_enabled !== "boolean") {
-      return NextResponse.json({ error: "Choose a valid biometric payment setting." }, { status: 400 });
+      return NextResponse.json({ error: "Choose a valid biometric payment setting." }, { status: 400, headers: noStoreHeaders() });
     }
     if (body.biometric_pay_enabled) {
       const { data: profile, error: profileError } = await serviceClient
@@ -88,7 +88,7 @@ export async function PATCH(request: Request) {
         .maybeSingle();
       if (profileError) {
         console.error("Biometric payment credential lookup failed:", profileError);
-        return NextResponse.json({ error: "Unable to verify your registered device." }, { status: 500 });
+        return NextResponse.json({ error: "Unable to verify your registered device." }, { status: 500, headers: noStoreHeaders() });
       }
       if (
         typeof profile?.webauthn_credential_id !== "string" ||
@@ -98,7 +98,7 @@ export async function PATCH(request: Request) {
           error: typeof profile?.webauthn_credential_id !== "string"
             ? "Register Fingerprint / Face ID before enabling biometric payments."
             : "Create a Payment PIN before enabling biometric payments.",
-        }, { status: 409 });
+        }, { status: 409, headers: noStoreHeaders() });
       }
     }
     const { error } = await serviceClient
@@ -107,13 +107,13 @@ export async function PATCH(request: Request) {
       .eq("id", user.id);
     if (error) {
       console.error("Biometric payment setting update failed:", error);
-      return NextResponse.json({ error: "Unable to save biometric payment settings." }, { status: 500 });
+      return NextResponse.json({ error: "Unable to save biometric payment settings." }, { status: 500, headers: noStoreHeaders() });
     }
-    return NextResponse.json({ biometric_pay_enabled: body.biometric_pay_enabled });
+    return NextResponse.json({ biometric_pay_enabled: body.biometric_pay_enabled }, { headers: noStoreHeaders() });
   }
 
   if (!isPreferredLanguage(body.preferred_language)) {
-    return NextResponse.json({ error: "Choose a supported language." }, { status: 400 });
+    return NextResponse.json({ error: "Choose a supported language." }, { status: 400, headers: noStoreHeaders() });
   }
   const { error } = await serviceClient
     .from("profiles")
@@ -121,8 +121,8 @@ export async function PATCH(request: Request) {
     .eq("id", user.id);
   if (error) {
     console.error("Language preference update failed:", error);
-    return NextResponse.json({ error: "Unable to save your language preference." }, { status: 500 });
+    return NextResponse.json({ error: "Unable to save your language preference." }, { status: 500, headers: noStoreHeaders() });
   }
 
-  return NextResponse.json({ preferred_language: body.preferred_language });
+  return NextResponse.json({ preferred_language: body.preferred_language }, { headers: noStoreHeaders() });
 }

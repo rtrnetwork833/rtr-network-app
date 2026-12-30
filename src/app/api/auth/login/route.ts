@@ -126,10 +126,36 @@ export async function POST(request: Request) {
     }
 
     clearFailures(attemptKey);
-    return NextResponse.json({
+    const response = NextResponse.json({
       access_token: data.session.access_token,
       refresh_token: data.session.refresh_token,
+    }, {
+      headers: {
+        "Cache-Control": "private, no-store, no-cache, max-age=0, must-revalidate",
+        Pragma: "no-cache",
+      },
     });
+    response.cookies.set("rtr_session", data.session.access_token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: data.session.expires_in,
+    });
+    for (const cookie of (request.headers.get("cookie") ?? "").split(";")) {
+      const name = cookie.trim().split("=")[0];
+      if (name?.startsWith("sb-")) {
+        response.cookies.set(name, "", {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: "/",
+          maxAge: 0,
+          expires: new Date(0),
+        });
+      }
+    }
+    return response;
   } catch (error) {
     console.error("Sign-in request failed:", error);
     return NextResponse.json(
