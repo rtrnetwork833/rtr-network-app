@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { KeyRound } from "lucide-react";
 
 export default function StandaloneRecoveryPage() {
@@ -9,7 +9,7 @@ export default function StandaloneRecoveryPage() {
   const [status, setStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e: any) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setStatus(null);
 
@@ -43,7 +43,7 @@ export default function StandaloneRecoveryPage() {
           window.location.href = "/verify";
         }, 2000);
       }
-    } catch (err) {
+    } catch {
       setStatus({ type: "error", text: "An unexpected network error occurred." });
     } finally {
       setLoading(false);

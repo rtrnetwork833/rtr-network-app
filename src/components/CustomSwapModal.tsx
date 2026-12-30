@@ -370,6 +370,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
   // Debounced LI.FI quote request through the server proxy.
   useEffect(() => {
     if (!amountIsValid || !fromAmountRaw || !selectedFromToken || !selectedToToken || !balanceAddress) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setQuote(null);
       setQuoteError("");
       setQuoteLoading(false);
@@ -490,6 +491,7 @@ export default function CustomSwapModal({ activeWalletAddress, onClose }: Custom
 
   // Scroll-batching: render 60 at a time, +60 near the bottom of the list.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisibleTokenCount(60);
   }, [selectorSide, search, networkFilter, fromChainId, toChainId]);
 

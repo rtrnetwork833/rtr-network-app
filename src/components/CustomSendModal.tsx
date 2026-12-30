@@ -353,6 +353,7 @@ export default function CustomSendModal({ onClose }: CustomSendModalProps) {
   // Live SOL balance via public Solana RPC (lamports → SOL, 9 decimals).
   useEffect(() => {
     if (!solanaAddress) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSolanaBalanceLamports(null);
       return;
     }

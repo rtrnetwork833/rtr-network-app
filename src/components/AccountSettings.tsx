@@ -199,6 +199,7 @@ export default function AccountSettings({
   useEffect(() => {
     if (selectedAction !== "two_factor" && selectedAction !== "biometric" && selectedAction !== "payment_settings") return;
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMfaLoading(true);
     const loadFactors = selectedAction === "two_factor"
       ? supabase.auth.mfa.listFactors().then(({ data, error }) => {

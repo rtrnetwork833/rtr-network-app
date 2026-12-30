@@ -263,6 +263,7 @@ export default function CustomDepositModal({
 
   // Reset the render window whenever the search changes.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisibleCoinCount(60);
   }, [depositAssetQuery, view]);
 

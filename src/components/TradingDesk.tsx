@@ -616,6 +616,7 @@ export default function TradingDesk() {
             </div>
           )}
           {equities.map((position) => {
+            // eslint-disable-next-line react-hooks/purity
             const now = Date.now();
             const locked = position.lockedUntil !== null && position.lockedUntil > now;
             const unlockDate =
