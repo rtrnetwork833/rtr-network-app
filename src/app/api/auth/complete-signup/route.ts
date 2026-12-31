@@ -146,8 +146,10 @@ export async function POST(request: Request) {
   }
 
   const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+  const turnstileOptional = !turnstileSecret || process.env.TURNSTILE_OPTIONAL === "true";
   if (turnstileSecret) {
-    if (typeof captchaToken !== "string" || !captchaToken || captchaToken.length > 2048) {
+    const captchaMissing = typeof captchaToken !== "string" || !captchaToken || captchaToken.length > 2048;
+    if (captchaMissing && !turnstileOptional) {
       const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
       return NextResponse.json(
         {
@@ -157,15 +159,20 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    if (!(await verifyTurnstileToken(turnstileSecret, captchaToken))) {
-      const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
-      return NextResponse.json(
-        {
-          error: "Cloudflare security verification failed. Please try again.",
-          orphanedUserDeleted,
-        },
-        { status: 403 },
-      );
+    if (!captchaMissing && !(await verifyTurnstileToken(turnstileSecret, captchaToken as string))) {
+      if (!turnstileOptional) {
+        const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
+        return NextResponse.json(
+          {
+            error: "Cloudflare security verification failed. Please try again.",
+            orphanedUserDeleted,
+          },
+          { status: 403 },
+        );
+      }
+      console.warn("Cloudflare Turnstile verification failed in optional mode; continuing signup for user:", userId);
+    } else if (captchaMissing) {
+      console.warn("Cloudflare Turnstile token missing in optional mode; continuing signup for user:", userId);
     }
   }
 

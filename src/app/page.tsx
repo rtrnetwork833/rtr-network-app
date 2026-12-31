@@ -43,7 +43,6 @@ import { createClient } from "@/lib/supabase/client";
 import { useAccount, useBalance, useDisconnect, useReadContract } from 'wagmi';
 import { formatUnits, getAddress, isAddress, type Address } from 'viem';
 import { base } from 'wagmi/chains';
-import { saveProfileWalletAddress } from "@/lib/wallet-profile";
 import { resolveProfileSolanaAddress } from "@/lib/profile-wallet";
 import { clearUserBrowserSession } from "@/lib/auth/clear-browser-session";
 import { disconnectWalletSessions } from "@/app/providers";
@@ -52,6 +51,7 @@ import CustomSendModal from '@/components/CustomSendModal';
 import CustomSwapModal from '@/components/CustomSwapModal';
 import CustomDepositModal from '@/components/CustomDepositModal';
 import CustomActivityLedger from '@/components/CustomActivityLedger';
+import WalletOnboarding from '@/components/WalletOnboarding';
 import WalletArchitectureModal from '@/components/WalletArchitectureModal';
 import TradingDesk from '@/components/TradingDesk';
 import PhoneNumberField from "@/components/PhoneNumberField";
@@ -503,6 +503,7 @@ export default function Home() {
   const [profileLoading, setProfileLoading] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
   const [view, setView] = useState<View>("dashboard");
+  const [walletOnboarding, setWalletOnboarding] = useState(false);
   const previousView = useRef(view);
   const [navigationReady, setNavigationReady] = useState(false);
   const [depositStorageReady, setDepositStorageReady] = useState(false);
@@ -601,6 +602,32 @@ export default function Home() {
     }
   }, []);
 
+  // Adopt a session created by email verification without waiting for the
+  // auth-state event round-trip, so onboarding can advance immediately.
+  const adoptVerifiedSession = useCallback((session: Session) => {
+    sessionUserIdRef.current = session.user.id;
+    profileLoadRequestRef.current += 1;
+    setProfileIdentity(null);
+    setProfileName(null);
+    setAvatar(null);
+    setActiveWalletAddress(null);
+    setSolanaAddress(null);
+    setProfilePhone(null);
+    setProfileAccountNumber(null);
+    setWalletProfileLoading(true);
+    setProfileRefreshRevision((revision) => revision + 1);
+    setUser(session.user);
+    setAuthLoading(false);
+    setProfileLoading(true);
+    setActivations([]);
+    void refreshProfile(session);
+  }, [refreshProfile]);
+
+  const completeWalletOnboarding = useCallback(() => {
+    setWalletOnboarding(false);
+    window.sessionStorage.removeItem("rtr-wallet-onboarding");
+  }, []);
+
   useEffect(() => {
     const previousIdentity = previousWalletIdentityRef.current;
     previousWalletIdentityRef.current = walletIdentity;
@@ -652,6 +679,14 @@ export default function Home() {
     window.localStorage.removeItem("rtr-market-assets-v1");
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, [queryClient]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (window.sessionStorage.getItem("rtr-wallet-onboarding") === "true") setWalletOnboarding(true);
+    const handleOnboarding = () => setWalletOnboarding(true);
+    window.addEventListener("rtr-wallet-onboarding", handleOnboarding);
+    return () => window.removeEventListener("rtr-wallet-onboarding", handleOnboarding);
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;
@@ -1134,7 +1169,16 @@ export default function Home() {
   }
 
   if (splashVisible) return <SplashGate exiting={splashExiting} />;
-  if (!user) return <AuthOverlay />;
+  if (!user) return <AuthOverlay onSessionVerified={adoptVerifiedSession} />;
+  if (walletOnboarding) {
+    return (
+      <WalletOnboarding
+        email={user.email ?? ""}
+        onComplete={completeWalletOnboarding}
+        onSkip={completeWalletOnboarding}
+      />
+    );
+  }
   if (pathname === "/settings") return (
     <AccountSettingsScreen
       key={`${user.id}:${profileRefreshRevision}:${walletIdentity}`}
@@ -2078,11 +2122,9 @@ function Upgrades({ onPurchase, requirePaymentPin, activations, isFreeActivation
   );
 }
 
-function AuthOverlay() {
+function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Session) => void }) {
   const router = useRouter();
   const { language, setLanguage, t } = useTranslation();
-  const { address, isConnected } = useAppKitAccount();
-  const { open } = useAppKit();
   const [profilePreview, setProfilePreview] = useState<Profile | null>(null);
   const [mode, setMode] = useState<"login" | "signup" | "recovery">("login");
   const [loginMethod, setLoginMethod] = useState<LoginMethod>("email");
@@ -2177,7 +2219,7 @@ function AuthOverlay() {
     if (captchaErrorCountRef.current >= 1) {
       turnstileRef.current?.reset();
       setCaptchaUnavailable(true);
-      setMessage("Cloudflare security verification could not be completed. Reload the page and try again.");
+      setMessage("Cloudflare security verification could not be completed. You can still try to continue.");
       return;
     }
     captchaErrorCountRef.current += 1;
@@ -2214,7 +2256,7 @@ function AuthOverlay() {
   }, [lockoutActive]);
 
   // Reuse a fresh token, otherwise execute the invisible widget and wait for it.
-  const resolveCaptchaToken = async (): Promise<string | undefined> => {
+  const resolveCaptchaToken = async (timeoutMs = 8_000): Promise<string | undefined> => {
     const cachedToken = captchaTokenRef.current;
     if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
       return cachedToken.value;
@@ -2229,13 +2271,13 @@ function AuthOverlay() {
         await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
       }
       widget.execute();
-      return await widget.getResponsePromise(30_000);
+      return await widget.getResponsePromise(timeoutMs);
     } catch {
       return undefined;
     }
   };
 
-  const resolveFreshCaptchaToken = async (): Promise<string | undefined> => {
+  const resolveFreshCaptchaToken = async (timeoutMs = 8_000): Promise<string | undefined> => {
     const widget = turnstileRef.current;
     if (!turnstileSiteKey || !widget) return undefined;
     captchaTokenRef.current = null;
@@ -2246,7 +2288,7 @@ function AuthOverlay() {
     if (!activeWidget) return undefined;
     try {
       activeWidget.execute();
-      return await activeWidget.getResponsePromise(30_000);
+      return await activeWidget.getResponsePromise(timeoutMs);
     } catch {
       return undefined;
     }
@@ -2274,7 +2316,6 @@ function AuthOverlay() {
   const pinIsValid = /^\d{6}$/.test(pinState);
   const pinsMatch = pinIsValid && pinState === confirmPin;
   const paymentPinsMatch = /^\d{6}$/.test(paymentPin) && paymentPin === confirmPaymentPin;
-  const canActivateSignup = enteredToken.length === 6 && isConnected && Boolean(address);
 
   useLayoutEffect(() => {
     if (!authPreferencesReady || mode !== "login" || signupVerification || recoveryVerification) return;
@@ -2405,6 +2446,7 @@ function AuthOverlay() {
       window.sessionStorage.removeItem("rtr-auth-view");
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.sessionStorage.removeItem("rtr-signup-email");
+      window.sessionStorage.removeItem("rtr-wallet-onboarding");
     };
     window.addEventListener("rtr-auth-reset", resetAuthForm);
     return () => window.removeEventListener("rtr-auth-reset", resetAuthForm);
@@ -2430,27 +2472,50 @@ function AuthOverlay() {
 
   async function verifySignupCode(event: React.FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setMessage(null);
-    const result = await supabase.auth.verifyOtp({ email, token: enteredToken, type: "signup" });
-    setBusy(false);
-    if (result.error) {
-      setMessage(result.error.message);
-      return;
-    }
-
-    // Save wallet address to profile if connected
-    if (isConnected && address) {
-      await saveProfileWalletAddress(address as `0x${string}`);
-      // Also save to localStorage for auto-reconnection
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('saved_wallet_address', address);
+    try {
+      const result = await supabase.auth.verifyOtp({ email, token: enteredToken, type: "signup" });
+      if (result.error) {
+        setMessage(result.error.message);
+        return;
       }
-    }
 
-    setSignupVerification(false);
-    setMode("login");
-    setMessage("Your account is verified. You can now sign in.");
+      // verifyOtp establishes the Supabase session; mirror it into the
+      // httpOnly rtr_session cookie, then hand the session to the app shell
+      // so it can advance to the wallet onboarding step.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const session = sessionData.session;
+      if (sessionError || !session) {
+        setSignupVerification(false);
+        setMode("login");
+        setMessage("Your account is verified. Please sign in with your 6-digit PIN.");
+        return;
+      }
+      try {
+        const syncResponse = await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accessToken: session.access_token, event: "SIGNED_IN" }),
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!syncResponse.ok) {
+          console.error("Active session sync returned HTTP", syncResponse.status);
+        }
+      } catch (syncError) {
+        console.error("Unable to synchronize the active session after verification:", syncError);
+      }
+
+      window.sessionStorage.setItem("rtr-wallet-onboarding", "true");
+      window.dispatchEvent(new Event("rtr-wallet-onboarding"));
+      onSessionVerified?.(session);
+      setEnteredToken("");
+      setMessage(null);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function resendSignupCode() {
@@ -2614,6 +2679,7 @@ function AuthOverlay() {
         available?: boolean;
         error?: string;
         serverTurnstileVerificationRequired?: boolean;
+        turnstileOptional?: boolean;
       };
       if (!phoneCheckResponse.ok) {
         setMessage(phoneCheck.error || "Unable to verify this phone number.");
@@ -2624,10 +2690,14 @@ function AuthOverlay() {
         return;
       }
 
+      const captchaRequiredByServer = phoneCheck.serverTurnstileVerificationRequired === true && phoneCheck.turnstileOptional !== true;
       const activeCaptchaToken = await resolveCaptchaToken();
-      if (turnstileSiteKey && !activeCaptchaToken) {
+      if (captchaRequiredByServer && !activeCaptchaToken) {
         setMessage("Security verification timed out. Please try again.");
         return;
+      }
+      if (turnstileSiteKey && !activeCaptchaToken) {
+        setMessage("Cloudflare security check was unavailable — continuing without it.");
       }
       const signupCompletionToken = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
@@ -2797,34 +2867,12 @@ function AuthOverlay() {
         <h1>{t("Verify Your Account")}</h1>
         <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{email}</span>.</p>
         <form onSubmit={verifySignupCode}>
-          <label className="otp-label">{t("Security token")}
+          <label className="otp-label">{t("Email verification code")}
             <input className="otp-input" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]*" value={enteredToken} onChange={(event) => setEnteredToken(event.target.value.replace(/\D/g, "").slice(0, 6))} required autoComplete="one-time-code" />
           </label>
           {message && <div className="auth-message" role="alert">{message}</div>}
-          
-          {/* Premium Wallet Activation Card */}
-          <div className="wallet-activation-card">
-            <div className="wallet-activation-icon">
-              <Zap size={24} />
-            </div>
-            <h3>{t("Activate Your Secure Node Core")}</h3>
-            <p>After verifying your account email code above, click below to initialize your permanent RTR Network Node Wallet to access your portfolio assets, transaction nodes, and exchange channels securely.</p>
-            {!isConnected ? (
-              <button type="button" className="wallet-activate-button" onClick={() => open()}>
-                {t("Initialize & Connect Node Wallet Core")}
-              </button>
-            ) : (
-              <div className="wallet-connected-state">
-                <div className="wallet-connected-icon">
-                  <CheckCircle2 size={20} />
-                </div>
-                <span>{t("Wallet Connected Ready")}</span>
-              </div>
-            )}
-          </div>
-          
-          <button className="primary-button auth-submit" disabled={busy || !canActivateSignup}>
-            {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Authenticating token...")}</> : t("Activate Node & Enter Dashboard")}
+          <button className="primary-button auth-submit" disabled={busy || enteredToken.length !== 6}>
+            {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying code...")}</> : t("Verify Email & Continue")}
           </button>
         </form>
         <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
@@ -2995,7 +3043,7 @@ function AuthOverlay() {
               scriptOptions={{
                 onError: () => {
                   setCaptchaUnavailable(true);
-                  setMessage("Cloudflare security verification could not load. Reload the page and try again.");
+                  setMessage("Cloudflare security verification could not load. You can still try to continue.");
                 },
               }}
               onLoadScript={() => setCaptchaUnavailable(false)}
@@ -3026,7 +3074,7 @@ function AuthOverlay() {
               : <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>}
           </div>}
           {isSignup && authLegalLinks}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit || (isSignup && captchaUnavailable)}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
       </div>

@@ -45,8 +45,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unable to verify this phone number." }, { status: 500 });
   }
 
+  const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
   return NextResponse.json({
     available: !accountProfile,
-    serverTurnstileVerificationRequired: Boolean(process.env.TURNSTILE_SECRET_KEY),
+    serverTurnstileVerificationRequired: Boolean(turnstileSecret),
+    turnstileOptional: !turnstileSecret || process.env.TURNSTILE_OPTIONAL === "true",
   });
 }
