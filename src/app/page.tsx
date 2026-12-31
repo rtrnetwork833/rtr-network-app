@@ -2156,6 +2156,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [busy, setBusy] = useState(false);
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
+  const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
   const [captchaUnavailable, setCaptchaUnavailable] = useState(false);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
@@ -2347,6 +2348,27 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setSignupVerification(window.sessionStorage.getItem("rtr-signup-verification") === "true");
     setEmailVisible(window.localStorage.getItem("rtr-email-visible") !== "false");
     window.sessionStorage.removeItem("rtr-signup-email");
+    setEmail((current) => {
+      if (current.trim()) return current;
+      const urlEmail = new URLSearchParams(window.location.search).get("email")?.trim();
+      if (urlEmail) return urlEmail;
+      try {
+        const pending = JSON.parse(window.sessionStorage.getItem("rtr_pending_verification") ?? "null") as { email?: unknown; expiresAt?: unknown } | null;
+        if (
+          pending &&
+          typeof pending.email === "string" &&
+          pending.email.trim() &&
+          (typeof pending.expiresAt !== "number" || pending.expiresAt > Date.now())
+        ) {
+          return pending.email.trim();
+        }
+      } catch {}
+      return current;
+    });
+    const resendCooldownUntil = Number(window.sessionStorage.getItem("rtr-resend-cooldown-until") ?? 0);
+    if (Number.isFinite(resendCooldownUntil) && resendCooldownUntil > Date.now()) {
+      setResendSeconds(Math.min(60, Math.max(0, Math.ceil((resendCooldownUntil - Date.now()) / 1000))));
+    }
     if (urlReferral) {
       setReferralCode(urlReferral.slice(0, 32));
       setReferralLocked(true);
@@ -2440,6 +2462,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setSignupVerification(false);
       setRecoveryVerification(false);
       setMessage(null);
+      setResendConfirmation(null);
       setProfilePreview(null);
       setBusy(false);
       setIsUserTyping(false);
@@ -2447,6 +2470,8 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.sessionStorage.removeItem("rtr-signup-email");
       window.sessionStorage.removeItem("rtr-wallet-onboarding");
+      window.sessionStorage.removeItem("rtr_pending_verification");
+      window.sessionStorage.removeItem("rtr-resend-cooldown-until");
     };
     window.addEventListener("rtr-auth-reset", resetAuthForm);
     return () => window.removeEventListener("rtr-auth-reset", resetAuthForm);
@@ -2473,14 +2498,25 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   async function verifySignupCode(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    const verifyEmail = email.trim().toLowerCase();
+    const otpCode = enteredToken.replace(/\D/g, "").slice(0, 6);
+    if (!verifyEmail || otpCode.length !== 6) {
+      setMessage("Enter your email address and the 6-digit verification code.");
+      return;
+    }
     setBusy(true);
     setMessage(null);
+    setResendConfirmation(null);
     try {
-      const result = await supabase.auth.verifyOtp({ email, token: enteredToken, type: "signup" });
+      const result = await supabase.auth.verifyOtp({ email: verifyEmail, token: otpCode, type: "signup" });
       if (result.error) {
         setMessage(result.error.message);
         return;
       }
+      window.sessionStorage.removeItem("rtr_pending_verification");
+      window.sessionStorage.removeItem("rtr-resend-cooldown-until");
+      window.sessionStorage.removeItem("rtr-signup-verification");
+      window.history.replaceState(null, "", window.location.pathname);
 
       // verifyOtp establishes the Supabase session; mirror it into the
       // httpOnly rtr_session cookie, then hand the session to the app shell
@@ -2519,17 +2555,25 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   }
 
   async function resendSignupCode() {
-    if (busy || resendSeconds > 0 || !email) return;
+    const resendEmail = email.trim().toLowerCase();
+    if (busy || resendSeconds > 0 || !resendEmail) return;
     setBusy(true);
     setMessage(null);
-    const result = await supabase.auth.resend({ type: "signup", email });
-    setBusy(false);
-    if (result.error) {
-      setMessage(result.error.message);
-      return;
+    setResendConfirmation(null);
+    try {
+      const result = await supabase.auth.resend({ type: "signup", email: resendEmail });
+      if (result.error) {
+        setMessage(result.error.message);
+        return;
+      }
+      setResendSeconds(60);
+      window.sessionStorage.setItem("rtr-resend-cooldown-until", String(Date.now() + 60_000));
+      setResendConfirmation("A new 6-digit code has been sent to your email.");
+    } catch {
+      setMessage("Unable to resend the verification code right now. Please try again.");
+    } finally {
+      setBusy(false);
     }
-    setResendSeconds(60);
-    setMessage("A new verification code was sent.");
   }
 
   async function submitLogin(pin: string) {
@@ -2780,6 +2824,13 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setPaymentPin("");
       setConfirmPaymentPin("");
       setResendSeconds(60);
+      window.sessionStorage.setItem("rtr_pending_verification", JSON.stringify({
+        email: normalizedEmail,
+        userId: result.data.user.id,
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      }));
+      window.sessionStorage.setItem("rtr-resend-cooldown-until", String(Date.now() + 60_000));
+      window.history.replaceState(null, "", `${window.location.pathname}?email=${encodeURIComponent(normalizedEmail)}`);
       setSignupVerification(true);
     } catch {
       setMessage("Unable to complete your request right now. Please try again.");
@@ -2865,18 +2916,26 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
         <span className="eyebrow">{t("REGISTRATION ACTIVATION")}</span>
         <h1>{t("Verify Your Account")}</h1>
-        <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{email}</span>.</p>
+        <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{email.trim() || "your email address"}</span>.</p>
         <form onSubmit={verifySignupCode}>
+          {!email.trim() && (
+            <label>{t("Email address")}
+              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
+            </label>
+          )}
           <label className="otp-label">{t("Email verification code")}
             <input className="otp-input" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]*" value={enteredToken} onChange={(event) => setEnteredToken(event.target.value.replace(/\D/g, "").slice(0, 6))} required autoComplete="one-time-code" />
           </label>
           {message && <div className="auth-message" role="alert">{message}</div>}
-          <button className="primary-button auth-submit" disabled={busy || enteredToken.length !== 6}>
+          {resendConfirmation && <div className="auth-message" role="status" style={{ color: "#4ade80", background: "rgba(74, 222, 128, 0.08)", borderColor: "rgba(74, 222, 128, 0.25)" }}>{resendConfirmation}</div>}
+          <button className="primary-button auth-submit" disabled={busy || enteredToken.length !== 6 || !email.trim()}>
             {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying code...")}</> : t("Verify Email & Continue")}
           </button>
         </form>
         <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
-        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0} onClick={() => void resendSignupCode()}>{t("Resend Code")}</button>
+        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0 || !email.trim()} onClick={() => void resendSignupCode()}>
+          {busy ? <><LoaderCircle size={14} aria-hidden="true" className="animate-spin" /> {t("Sending...")}</> : t("Resend Code")}
+        </button>
         <button type="button" className="auth-switch" onClick={() => { setSignupVerification(false); setMode("login"); setMessage(null); router.push("/login"); }}>{t("Back to Login")}</button>
       </div>
     </main>
