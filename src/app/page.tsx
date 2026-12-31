@@ -626,6 +626,7 @@ export default function Home() {
   const completeWalletOnboarding = useCallback(() => {
     setWalletOnboarding(false);
     window.sessionStorage.removeItem("rtr-wallet-onboarding");
+    window.sessionStorage.removeItem("rtr_pending_onboarding");
   }, []);
 
   useEffect(() => {
@@ -2452,6 +2453,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.sessionStorage.removeItem("rtr-signup-email");
       window.sessionStorage.removeItem("rtr-wallet-onboarding");
+      window.sessionStorage.removeItem("rtr_pending_onboarding");
       window.sessionStorage.removeItem("rtr_pending_verification");
       window.sessionStorage.removeItem("rtr-resend-cooldown-until");
     };
@@ -2490,42 +2492,64 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setMessage(null);
     setResendConfirmation(null);
     try {
-      const result = await supabase.auth.verifyOtp({ email: verifyEmail, token: otpCode, type: "signup" });
-      if (result.error) {
-        setMessage(result.error.message);
+      // Verify the OTP server-side so the rtr_session cookie is issued in the
+      // same response — before SIGNED_IN fires — and route guards never see an
+      // authenticated browser session without an active server session.
+      const response = await fetchWithTimeout("/api/auth/verify-signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: verifyEmail, token: otpCode }),
+        credentials: "same-origin",
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        error?: string;
+        access_token?: string | null;
+        refresh_token?: string | null;
+      };
+      if (!response.ok) {
+        setMessage(payload.error || "That verification code is invalid or has expired.");
         return;
       }
+      if (!payload.access_token || !payload.refresh_token) {
+        setMessage("Your account is verified. Please sign in with your 6-digit PIN.");
+        setSignupVerification(false);
+        setMode("login");
+        return;
+      }
+
       window.sessionStorage.removeItem("rtr_pending_verification");
       window.sessionStorage.removeItem("rtr-resend-cooldown-until");
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.history.replaceState(null, "", window.location.pathname);
 
-      // verifyOtp establishes the Supabase session; mirror it into the
-      // httpOnly rtr_session cookie, then hand the session to the app shell
-      // so it can advance to the wallet onboarding step.
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: payload.access_token,
+        refresh_token: payload.refresh_token,
+      });
+      if (sessionError) {
+        setMessage("Verified, but the session could not be restored. Please sign in with your 6-digit PIN.");
+        setSignupVerification(false);
+        setMode("login");
+        return;
+      }
+
+      const { data: sessionData } = await supabase.auth.getSession();
       const session = sessionData.session;
-      if (sessionError || !session) {
+      if (!session) {
         setSignupVerification(false);
         setMode("login");
         setMessage("Your account is verified. Please sign in with your 6-digit PIN.");
         return;
       }
-      try {
-        const syncResponse = await fetch("/api/auth/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ accessToken: session.access_token, event: "SIGNED_IN" }),
-          cache: "no-store",
-          credentials: "same-origin",
-        });
-        if (!syncResponse.ok) {
-          console.error("Active session sync returned HTTP", syncResponse.status);
-        }
-      } catch (syncError) {
-        console.error("Unable to synchronize the active session after verification:", syncError);
-      }
 
+      // Persist onboarding state only after SIGNED_IN has fired — the auth
+      // listener clears sessionStorage during sign-in.
+      window.sessionStorage.setItem("rtr_pending_onboarding", JSON.stringify({
+        userId: session.user.id,
+        email: verifyEmail,
+        step: "wallet_setup",
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      }));
       window.sessionStorage.setItem("rtr-wallet-onboarding", "true");
       window.dispatchEvent(new Event("rtr-wallet-onboarding"));
       onSessionVerified?.(session);
@@ -2613,6 +2637,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       let hintEmail = session.user.email?.trim().toLowerCase() || email.trim().toLowerCase();
       let hintPhone = loginMethod === "phone" ? loginPhone : "";
       let hintCountryCode = loginCountryCode;
+      let walletSetupRequired = false;
       try {
         const profileResponse = await fetch("/api/profile/settings", {
           headers: { Authorization: `Bearer ${session.access_token}` },
@@ -2637,10 +2662,26 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           hintCountryCode = phoneHint.countryCode;
           if (activeProfile.wallet_address) {
             window.localStorage.setItem("saved_wallet_address", activeProfile.wallet_address);
+          } else {
+            walletSetupRequired = true;
           }
         }
       } catch (profileError) {
         console.error("Failed to fetch the active profile after login:", profileError);
+      }
+      if (walletSetupRequired) {
+        try {
+          window.sessionStorage.setItem("rtr_pending_onboarding", JSON.stringify({
+            userId: session.user.id,
+            email: hintEmail,
+            step: "wallet_setup",
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+          }));
+          window.sessionStorage.setItem("rtr-wallet-onboarding", "true");
+          window.dispatchEvent(new Event("rtr-wallet-onboarding"));
+        } catch {
+          // Non-fatal: onboarding state is best-effort.
+        }
       }
       const nextLoginHint: LastLoginHint = {
         lastMethod: loginMethod,

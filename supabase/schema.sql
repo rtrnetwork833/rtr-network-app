@@ -23,6 +23,9 @@ ADD COLUMN IF NOT EXISTS webauthn_credential_id TEXT;
 ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS biometric_pay_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_phone_e164_key
 ON public.profiles (phone_e164)
 WHERE phone_e164 IS NOT NULL;

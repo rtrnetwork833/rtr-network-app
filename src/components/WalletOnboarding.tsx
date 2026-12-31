@@ -5,6 +5,7 @@ import { useAppKit, useAppKitAccount } from "@reown/appkit/react";
 import { CheckCircle2, LoaderCircle, Zap } from "lucide-react";
 import { FREE_TIER } from "@/lib/mining";
 import { saveProfileWalletAddress } from "@/lib/wallet-profile";
+import { resolveProfileSolanaAddress } from "@/lib/profile-wallet";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/context/LanguageContext";
 
@@ -20,6 +21,7 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
   const { t } = useTranslation();
   const { open } = useAppKit();
   const { address, isConnected } = useAppKitAccount();
+  const { address: solanaAddress } = useAppKitAccount({ namespace: "solana" });
   const [phase, setPhase] = useState<"idle" | "linking" | "activating" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const handledAddressRef = useRef<string | null>(null);
@@ -43,6 +45,11 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
       }
       await saveProfileWalletAddress(walletAddress as `0x${string}`);
       window.localStorage.setItem("saved_wallet_address", walletAddress);
+      if (solanaAddress) {
+        await resolveProfileSolanaAddress(solanaAddress).catch((solanaError: unknown) => {
+          console.warn("Unable to link the Solana wallet during onboarding:", solanaError);
+        });
+      }
     } catch (linkError) {
       console.error("Unable to link the connected wallet to the profile:", linkError);
       setPhase("error");
@@ -61,7 +68,7 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
       console.error("Free node activation during onboarding failed:", activationError);
     }
     onComplete();
-  }, [onComplete]);
+  }, [onComplete, solanaAddress]);
 
   useEffect(() => {
     if (!isConnected || !address) return;
