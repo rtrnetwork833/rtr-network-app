@@ -42,7 +42,10 @@ function errorText(error: { message: string; details: string; hint: string }) {
   return `${error.message} ${error.details} ${error.hint}`.toLowerCase();
 }
 
-async function verifyTurnstileToken(secret: string, token: string) {
+async function verifyTurnstileToken(
+  secret: string,
+  token: string,
+): Promise<"verified" | "rejected" | "unknown"> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
@@ -53,12 +56,14 @@ async function verifyTurnstileToken(secret: string, token: string) {
       cache: "no-store",
       signal: controller.signal,
     });
-    if (!response.ok) return false;
+    if (!response.ok) return "unknown";
     const result = await response.json() as { success?: unknown };
-    return result.success === true;
+    if (result.success === true) return "verified";
+    if (result.success === false) return "rejected";
+    return "unknown";
   } catch (error) {
     console.error("Cloudflare Turnstile server verification request failed:", error);
-    return false;
+    return "unknown";
   } finally {
     clearTimeout(timeout);
   }
@@ -146,21 +151,15 @@ export async function POST(request: Request) {
   }
 
   const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
-  const turnstileOptional = !turnstileSecret || process.env.TURNSTILE_OPTIONAL === "true";
   if (turnstileSecret) {
-    const captchaMissing = typeof captchaToken !== "string" || !captchaToken || captchaToken.length > 2048;
-    if (captchaMissing && !turnstileOptional) {
-      const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
-      return NextResponse.json(
-        {
-          error: "Cloudflare security verification is required. Please try again.",
-          orphanedUserDeleted,
-        },
-        { status: 400 },
-      );
-    }
-    if (!captchaMissing && !(await verifyTurnstileToken(turnstileSecret, captchaToken as string))) {
-      if (!turnstileOptional) {
+    const submittedCaptchaToken = typeof captchaToken === "string" && captchaToken.length > 0 && captchaToken.length <= 2048
+      ? captchaToken
+      : null;
+    if (!submittedCaptchaToken) {
+      console.warn("Cloudflare Turnstile token missing; continuing signup for user:", userId);
+    } else {
+      const verification = await verifyTurnstileToken(turnstileSecret, submittedCaptchaToken);
+      if (verification === "rejected") {
         const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
         return NextResponse.json(
           {
@@ -170,9 +169,9 @@ export async function POST(request: Request) {
           { status: 403 },
         );
       }
-      console.warn("Cloudflare Turnstile verification failed in optional mode; continuing signup for user:", userId);
-    } else if (captchaMissing) {
-      console.warn("Cloudflare Turnstile token missing in optional mode; continuing signup for user:", userId);
+      if (verification === "unknown") {
+        console.warn("Cloudflare Turnstile siteverify unreachable; continuing signup for user:", userId);
+      }
     }
   }
 

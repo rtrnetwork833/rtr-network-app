@@ -2157,8 +2157,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
-  const [captchaToken, setCaptchaToken] = useState<string | undefined>();
-  const [captchaUnavailable, setCaptchaUnavailable] = useState(false);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
@@ -2191,14 +2189,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const resetCaptcha = () => {
     captchaTokenRef.current = null;
     captchaErrorCountRef.current = 0;
-    setCaptchaToken(undefined);
-    setCaptchaUnavailable(false);
     turnstileRef.current?.reset();
   };
   const retryCaptcha = () => {
     captchaTokenRef.current = null;
-    setCaptchaToken(undefined);
-    setCaptchaUnavailable(false);
     turnstileRef.current?.reset();
     if (captchaRetryFrameRef.current !== null) {
       window.cancelAnimationFrame(captchaRetryFrameRef.current);
@@ -2211,18 +2205,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const handleCaptchaSuccess = (token: string) => {
     captchaTokenRef.current = { value: token, createdAt: Date.now() };
     captchaErrorCountRef.current = 0;
-    setCaptchaUnavailable(false);
-    setCaptchaToken(token);
   };
   const handleCaptchaError = () => {
     captchaTokenRef.current = null;
-    setCaptchaToken(undefined);
-    if (captchaErrorCountRef.current >= 1) {
-      turnstileRef.current?.reset();
-      setCaptchaUnavailable(true);
-      setMessage("Cloudflare security verification could not be completed. You can still try to continue.");
-      return;
-    }
+    if (captchaErrorCountRef.current >= 1) return;
     captchaErrorCountRef.current += 1;
     retryCaptcha();
   };
@@ -2256,8 +2242,8 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     return () => window.clearInterval(timer);
   }, [lockoutActive]);
 
-  // Reuse a fresh token, otherwise execute the invisible widget and wait for it.
-  const resolveCaptchaToken = async (timeoutMs = 8_000): Promise<string | undefined> => {
+  // Reuse a fresh token, otherwise execute the invisible widget and wait briefly for it.
+  const resolveCaptchaToken = async (timeoutMs = 3_000): Promise<string | undefined> => {
     const cachedToken = captchaTokenRef.current;
     if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
       return cachedToken.value;
@@ -2267,7 +2253,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     try {
       if (cachedToken) {
         captchaTokenRef.current = null;
-        setCaptchaToken(undefined);
         widget.reset();
         await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
       }
@@ -2278,11 +2263,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     }
   };
 
-  const resolveFreshCaptchaToken = async (timeoutMs = 8_000): Promise<string | undefined> => {
+  const resolveFreshCaptchaToken = async (timeoutMs = 3_000): Promise<string | undefined> => {
     const widget = turnstileRef.current;
     if (!turnstileSiteKey || !widget) return undefined;
     captchaTokenRef.current = null;
-    setCaptchaToken(undefined);
     widget.reset();
     await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     const activeWidget = turnstileRef.current;
@@ -2300,8 +2284,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     captchaErrorCountRef.current = 0;
     if (!turnstileSiteKey || mode !== "signup" || signupVerification) return;
     const timer = window.setTimeout(() => {
-      setCaptchaToken(undefined);
-      setCaptchaUnavailable(false);
       turnstileRef.current?.execute();
     }, 250);
     return () => window.clearTimeout(timer);
@@ -2722,8 +2704,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       const phoneCheck = await phoneCheckResponse.json() as {
         available?: boolean;
         error?: string;
-        serverTurnstileVerificationRequired?: boolean;
-        turnstileOptional?: boolean;
       };
       if (!phoneCheckResponse.ok) {
         setMessage(phoneCheck.error || "Unable to verify this phone number.");
@@ -2734,15 +2714,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
 
-      const captchaRequiredByServer = phoneCheck.serverTurnstileVerificationRequired === true && phoneCheck.turnstileOptional !== true;
       const activeCaptchaToken = await resolveCaptchaToken();
-      if (captchaRequiredByServer && !activeCaptchaToken) {
-        setMessage("Security verification timed out. Please try again.");
-        return;
-      }
-      if (turnstileSiteKey && !activeCaptchaToken) {
-        setMessage("Cloudflare security check was unavailable — continuing without it.");
-      }
       const signupCompletionToken = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
         (byte) => byte.toString(16).padStart(2, "0"),
@@ -2776,7 +2748,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
 
-      const completionCaptchaToken = phoneCheck.serverTurnstileVerificationRequired
+      const completionCaptchaToken = turnstileSiteKey
         ? await resolveFreshCaptchaToken()
         : undefined;
       const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
@@ -3094,18 +3066,16 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
                 theme: "dark",
                 size: "invisible",
                 execution: "execute",
-                appearance: "execute",
+                appearance: "interaction-only",
                 retry: "never",
                 refreshExpired: "manual",
                 refreshTimeout: "manual",
               }}
               scriptOptions={{
                 onError: () => {
-                  setCaptchaUnavailable(true);
-                  setMessage("Cloudflare security verification could not load. You can still try to continue.");
+                  console.warn("[Turnstile] Script failed to load; continuing without captcha");
                 },
               }}
-              onLoadScript={() => setCaptchaUnavailable(false)}
               onSuccess={handleCaptchaSuccess}
               onExpire={retryCaptcha}
               onError={handleCaptchaError}
@@ -3113,25 +3083,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
-          {isSignup && turnstileSiteKey && !signupVerification && <div style={{ background: "#13232c", border: "1px solid #213743", borderRadius: "10px", padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "12px 0", boxSizing: "border-box" }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              {captchaUnavailable ? null : captchaToken ? (
-                <CheckCircle2 size={18} aria-hidden="true" style={{ color: "#4ade80", filter: "drop-shadow(0 0 6px rgba(74, 222, 128, 0.55))" }} />
-              ) : (
-                <LoaderCircle size={16} aria-hidden="true" className="animate-spin" style={{ color: "#94A3B8" }} />
-              )}
-              {captchaUnavailable ? (
-                <span style={{ fontSize: "13px", fontWeight: 600, color: "#fca5a5" }}>Security check unavailable</span>
-              ) : captchaToken ? (
-                <span style={{ fontSize: "14px", fontWeight: 600, lineHeight: 1.35, color: "#4ade80" }}>Encrypted node<br />session</span>
-              ) : (
-                <span style={{ fontSize: "13px", fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" }}>Verifying security...</span>
-              )}
-            </span>
-            {captchaUnavailable
-              ? <button type="button" className="auth-switch" onClick={() => window.location.reload()}>Reload page</button>
-              : <span style={{ fontSize: "13px", lineHeight: 1.35, textAlign: "left", color: "#8fa3b0" }}>Protected by<br />Cloudflare</span>}
-          </div>}
           {isSignup && authLegalLinks}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
