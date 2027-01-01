@@ -693,6 +693,17 @@ export default function Home() {
     return () => window.removeEventListener("rtr-wallet-onboarding", handleOnboarding);
   }, []);
 
+  // Authenticated users should never sit on the login route — send them to
+  // the dashboard (wallet_setup users are routed to /activate-wallet by the
+  // onboarding flags above).
+  useEffect(() => {
+    if (!user || pathname !== "/login") return;
+    const onboardingPending =
+      window.sessionStorage.getItem("rtr-wallet-onboarding") === "true" ||
+      window.sessionStorage.getItem("rtr_onboarding_step") === "wallet_setup";
+    if (!onboardingPending) router.replace("/");
+  }, [user, pathname, router]);
+
   // A verified session that is still in the wallet_setup step must always
   // render the Reown activation screen — never the dashboard or login.
   useEffect(() => {
@@ -2244,6 +2255,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const handleCaptchaError = () => {
     captchaTokenRef.current = null;
     if (captchaErrorCountRef.current >= 1) {
+      setCaptchaWidgetVisible(false);
       setCaptchaSkipped(true);
       return;
     }
@@ -2332,15 +2344,15 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     const timer = window.setTimeout(() => {
       turnstileRef.current?.execute();
     }, 250);
-    // If the Cloudflare script/widget never mounts within 4s (slow mobile
-    // browsers, blocked challenges.cloudflare.com), hide the box entirely —
-    // signup must never wait on it.
+    // If the Cloudflare script/widget never mounts within 2s (missing env,
+    // blocked challenges.cloudflare.com, slow mobile browsers), render
+    // NOTHING — signup must never wait on or show an empty box for it.
     const failSafe = window.setTimeout(() => {
       if (!captchaScriptLoadedRef.current) {
         setCaptchaWidgetVisible(false);
         setCaptchaSkipped(true);
       }
-    }, 4_000);
+    }, 2_000);
     return () => {
       window.clearTimeout(timer);
       window.clearTimeout(failSafe);
@@ -2633,8 +2645,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         expiresAt: Date.now() + 24 * 60 * 60 * 1000,
       }));
       window.sessionStorage.setItem("rtr-wallet-onboarding", "true");
-      window.dispatchEvent(new Event("rtr-wallet-onboarding"));
+      // Step 3 lives on its own route so auth-state resets on /login can
+      // never overwrite it.
       onSessionVerified?.(session);
+      router.replace("/activate-wallet");
       setEnteredToken("");
       setMessage(null);
     } finally {
@@ -2761,7 +2775,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             expiresAt: Date.now() + 24 * 60 * 60 * 1000,
           }));
           window.sessionStorage.setItem("rtr-wallet-onboarding", "true");
-          window.dispatchEvent(new Event("rtr-wallet-onboarding"));
+          router.replace("/activate-wallet");
         } catch {
           // Non-fatal: onboarding state is best-effort.
         }
