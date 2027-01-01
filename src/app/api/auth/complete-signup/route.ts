@@ -42,14 +42,13 @@ function errorText(error: { message: string; details: string; hint: string }) {
   return `${error.message} ${error.details} ${error.hint}`.toLowerCase();
 }
 
-// Only these Cloudflare error codes indicate a genuinely invalid/bot token.
-// Everything else (timeouts, domain mismatches on preview/mobile browsers,
-// secret/config issues, internal Cloudflare errors, network blips) is treated
-// as inconclusive and signup proceeds — the 6-digit email OTP in Step 2 is
-// the real human check.
-const TURNSTILE_HARD_ERROR_CODES = new Set([
-  "invalid-input-response",
-  "bad-request",
+// These Cloudflare error codes indicate a server/config-side problem rather
+// than a bad token, so they are inconclusive — everything else that returns
+// success:false (invalid/expired/duplicate token, hostname mismatch, etc.)
+// is treated as a rejected verification.
+const TURNSTILE_INCONCLUSIVE_CODES = new Set([
+  "invalid-input-secret",
+  "internal-error",
 ]);
 
 async function verifyTurnstileToken(
@@ -71,8 +70,10 @@ async function verifyTurnstileToken(
     if (result.success === true) return "verified";
     if (result.success === false) {
       const codes = Array.isArray(result["error-codes"]) ? result["error-codes"] : [];
-      const hardFailure = codes.some((code) => typeof code === "string" && TURNSTILE_HARD_ERROR_CODES.has(code));
-      return hardFailure ? "rejected" : "unknown";
+      const inconclusive = codes.length > 0 && codes.every(
+        (code) => typeof code === "string" && TURNSTILE_INCONCLUSIVE_CODES.has(code),
+      );
+      return inconclusive ? "unknown" : "rejected";
     }
     return "unknown";
   } catch (error) {
@@ -169,23 +170,24 @@ export async function POST(request: Request) {
     const submittedCaptchaToken = typeof captchaToken === "string" && captchaToken.length > 0 && captchaToken.length <= 2048
       ? captchaToken
       : null;
+    // Bot protection is mandatory once TURNSTILE_SECRET_KEY is configured:
+    // a missing token or an explicit Cloudflare rejection rolls back the
+    // just-created auth user instead of letting the signup through.
+    const rejectSignup = async (error: string) => {
+      const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
+      return NextResponse.json({ error, orphanedUserDeleted }, { status: 403 });
+    };
     if (!submittedCaptchaToken) {
-      console.warn("Cloudflare Turnstile token missing; continuing signup for user:", userId);
-    } else {
-      const verification = await verifyTurnstileToken(turnstileSecret, submittedCaptchaToken);
-      if (verification === "rejected") {
-        const orphanedUserDeleted = await deleteNewAuthUser(supabaseAdmin, userId);
-        return NextResponse.json(
-          {
-            error: "Cloudflare security verification failed. Please try again.",
-            orphanedUserDeleted,
-          },
-          { status: 403 },
-        );
-      }
-      if (verification === "unknown") {
-        console.warn("Cloudflare Turnstile verification inconclusive (timeout/domain/unreachable); continuing signup for user:", userId);
-      }
+      console.warn("Cloudflare Turnstile token missing; rejecting signup for user:", userId);
+      return rejectSignup("Security verification failed. Please refresh the page and try again.");
+    }
+    const verification = await verifyTurnstileToken(turnstileSecret, submittedCaptchaToken);
+    if (verification === "rejected") {
+      console.warn("Cloudflare Turnstile rejected signup token for user:", userId);
+      return rejectSignup("Cloudflare security verification failed. Please try again.");
+    }
+    if (verification === "unknown") {
+      console.warn("Cloudflare Turnstile verification inconclusive (timeout/unreachable); continuing signup for user:", userId);
     }
   }
 

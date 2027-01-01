@@ -2951,11 +2951,18 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
 
+      // Mint a second single-use Turnstile token for complete-signup — the
+      // signUp token above was already consumed by Supabase's own captcha
+      // check, and Turnstile tokens cannot be validated twice.
+      setSecurityCheckPending(true);
+      const signupCaptchaToken = await resolveFreshCaptchaToken();
+      setSecurityCheckPending(false);
       const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: result.data.user.id,
+          captchaToken: signupCaptchaToken ?? null,
           email: normalizedEmail,
           fullName: fullName.trim(),
           dateOfBirth,
