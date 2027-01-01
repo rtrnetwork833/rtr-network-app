@@ -2617,13 +2617,32 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     };
   }, [email, loginMethod, mode]);
 
+  // The verify screen never asks for an email — resolve it from signup
+  // state, then sessionStorage/URL fallbacks so reloads still work.
+  function verificationEmail(): string {
+    const stateEmail = email.trim().toLowerCase();
+    if (stateEmail) return stateEmail;
+    try {
+      const pending = JSON.parse(window.sessionStorage.getItem("rtr_pending_verification") ?? "null") as { email?: unknown } | null;
+      if (pending && typeof pending.email === "string" && pending.email.trim()) {
+        return pending.email.trim().toLowerCase();
+      }
+    } catch {}
+    const urlEmail = new URLSearchParams(window.location.search).get("email")?.trim().toLowerCase();
+    return urlEmail || "";
+  }
+
   async function verifySignupCode(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const verifyEmail = email.trim().toLowerCase();
+    const verifyEmail = verificationEmail();
     const otpCode = enteredToken.replace(/\D/g, "").slice(0, 6);
-    if (!verifyEmail || otpCode.length !== 6) {
-      setMessage("Enter your email address and the 6-digit verification code.");
+    if (otpCode.length !== 6) {
+      setMessage("Enter the 6-digit verification code.");
+      return;
+    }
+    if (!verifyEmail) {
+      setMessage("Your verification session expired. Please sign up again.");
       return;
     }
     setBusy(true);
@@ -2702,8 +2721,11 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   }
 
   async function resendSignupCode() {
-    const resendEmail = email.trim().toLowerCase();
-    if (busy || resendSeconds > 0 || !resendEmail) return;
+    const resendEmail = verificationEmail();
+    if (busy || resendSeconds > 0 || !resendEmail) {
+      if (!busy && resendSeconds <= 0 && !resendEmail) setMessage("Your verification session expired. Please sign up again.");
+      return;
+    }
     setBusy(true);
     setMessage(null);
     setResendConfirmation(null);
@@ -3090,19 +3112,14 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         <img className="shield-mark" src="/logo.png" alt="RTR Network shield" />
         <span className="eyebrow">{t("REGISTRATION ACTIVATION")}</span>
         <h1>{t("Verify Your Account")}</h1>
-        <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{email.trim() || "your email address"}</span>.</p>
+        <p>{t("Enter the 6-digit verification code sent to")} <span data-no-translate>{verificationEmail() || "your email address"}</span>.</p>
         <form onSubmit={verifySignupCode}>
-          {!email.trim() && (
-            <label>{t("Email address")}
-              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
-            </label>
-          )}
           <label className="otp-label">{t("Email verification code")}
             <input className="otp-input" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]*" value={enteredToken} onChange={(event) => setEnteredToken(event.target.value.replace(/\D/g, "").slice(0, 6))} required autoComplete="one-time-code" />
           </label>
           {message && <div className="auth-message" role="alert">{message}</div>}
           {resendConfirmation && <div className="auth-message" role="status" style={{ color: "#4ade80", background: "rgba(74, 222, 128, 0.08)", borderColor: "rgba(74, 222, 128, 0.25)" }}>{resendConfirmation}</div>}
-          <button className="primary-button auth-submit" disabled={busy || enteredToken.length !== 6 || !email.trim()}>
+          <button className="primary-button auth-submit" disabled={busy || enteredToken.length !== 6}>
             {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying code...")}</> : t("Verify Email & Continue")}
           </button>
         </form>
@@ -3129,7 +3146,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           />
         </div>}
         <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
-        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0 || !email.trim()} onClick={() => void resendSignupCode()}>
+        <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0} onClick={() => void resendSignupCode()}>
           {busy ? <><LoaderCircle size={14} aria-hidden="true" className="animate-spin" /> {t("Sending...")}</> : t("Resend Code")}
         </button>
         <button type="button" className="auth-switch" onClick={() => { setSignupVerification(false); setMode("login"); setMessage(null); router.push("/login"); }}>{t("Back to Login")}</button>
