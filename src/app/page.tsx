@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import {
   Activity,
   ArrowLeft,
@@ -679,7 +678,18 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMarketCacheReady(true);
     window.localStorage.removeItem("rtr-market-assets-v1");
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    // Never serve stale onboarding/auth pages: drop every old service worker
+    // and CacheStorage entry so Chrome always runs the latest deployment.
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations()
+        .then((registrations) => registrations.forEach((registration) => void registration.unregister()))
+        .catch(() => undefined);
+    }
+    if ("caches" in window) {
+      caches.keys()
+        .then((keys) => keys.forEach((key) => void caches.delete(key)))
+        .catch(() => undefined);
+    }
   }, [queryClient]);
 
   useEffect(() => {
@@ -2198,15 +2208,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
-  const [captchaSkipped, setCaptchaSkipped] = useState(false);
-  const [captchaWidgetVisible, setCaptchaWidgetVisible] = useState(true);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
-  const turnstileRef = useRef<TurnstileInstance | null>(null);
-  const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
-  const captchaErrorCountRef = useRef(0);
-  const captchaRetryFrameRef = useRef<number | null>(null);
-  const captchaScriptLoadedRef = useRef(false);
-  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
     { key: "terms", label: "Terms of Service" },
@@ -2230,38 +2232,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       ))}
     </nav>
   );
-  const resetCaptcha = () => {
-    captchaTokenRef.current = null;
-    captchaErrorCountRef.current = 0;
-    setCaptchaSkipped(false);
-    turnstileRef.current?.reset();
-  };
-  const retryCaptcha = () => {
-    captchaTokenRef.current = null;
-    turnstileRef.current?.reset();
-    if (captchaRetryFrameRef.current !== null) {
-      window.cancelAnimationFrame(captchaRetryFrameRef.current);
-    }
-    captchaRetryFrameRef.current = window.requestAnimationFrame(() => {
-      captchaRetryFrameRef.current = null;
-      turnstileRef.current?.execute();
-    });
-  };
-  const handleCaptchaSuccess = (token: string) => {
-    captchaTokenRef.current = { value: token, createdAt: Date.now() };
-    captchaErrorCountRef.current = 0;
-    setCaptchaSkipped(false);
-  };
-  const handleCaptchaError = () => {
-    captchaTokenRef.current = null;
-    if (captchaErrorCountRef.current >= 1) {
-      setCaptchaWidgetVisible(false);
-      setCaptchaSkipped(true);
-      return;
-    }
-    captchaErrorCountRef.current += 1;
-    retryCaptcha();
-  };
   const languagePickerModal = languagePickerOpen ? (
     <LanguagePickerModal
       selectedLanguage={language}
@@ -2292,78 +2262,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     return () => window.clearInterval(timer);
   }, [lockoutActive]);
 
-  // Reuse a fresh token, otherwise execute the widget and wait briefly for it.
-  // Mobile browsers (XBrowser, Opera Mini, in-app webviews) can stall the
-  // challenge — after ~6s we skip captcha silently; the email OTP is the
-  // real human check.
-  const resolveCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
-    const cachedToken = captchaTokenRef.current;
-    if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
-      return cachedToken.value;
-    }
-    const widget = turnstileRef.current;
-    if (!turnstileSiteKey || !widget) return undefined;
-    try {
-      if (cachedToken) {
-        captchaTokenRef.current = null;
-        widget.reset();
-        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-      }
-      widget.execute();
-      return await widget.getResponsePromise(timeoutMs);
-    } catch {
-      setCaptchaSkipped(true);
-      return undefined;
-    }
-  };
-
-  const resolveFreshCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
-    const widget = turnstileRef.current;
-    if (!turnstileSiteKey || !widget) return undefined;
-    captchaTokenRef.current = null;
-    widget.reset();
-    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-    const activeWidget = turnstileRef.current;
-    if (!activeWidget) return undefined;
-    try {
-      activeWidget.execute();
-      return await activeWidget.getResponsePromise(timeoutMs);
-    } catch {
-      setCaptchaSkipped(true);
-      return undefined;
-    }
-  };
-
-  useEffect(() => {
-    captchaTokenRef.current = null;
-    captchaErrorCountRef.current = 0;
-    captchaScriptLoadedRef.current = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCaptchaWidgetVisible(true);
-    if (!turnstileSiteKey || mode !== "signup" || signupVerification) return;
-    const timer = window.setTimeout(() => {
-      turnstileRef.current?.execute();
-    }, 250);
-    // If the Cloudflare script/widget never mounts within 2s (missing env,
-    // blocked challenges.cloudflare.com, slow mobile browsers), render
-    // NOTHING — signup must never wait on or show an empty box for it.
-    const failSafe = window.setTimeout(() => {
-      if (!captchaScriptLoadedRef.current) {
-        setCaptchaWidgetVisible(false);
-        setCaptchaSkipped(true);
-      }
-    }, 2_000);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(failSafe);
-    };
-  }, [turnstileSiteKey, mode, signupVerification]);
-
-  useEffect(() => () => {
-    if (captchaRetryFrameRef.current !== null) {
-      window.cancelAnimationFrame(captchaRetryFrameRef.current);
-    }
-  }, []);
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
   const pinIsValid = /^\d{6}$/.test(pinState);
@@ -2375,7 +2273,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPinState("");
     if (pinInput.current) {
-      // eslint-disable-next-line react-hooks/immutability
       pinInput.current.value = "";
       pinInput.current.setAttribute("autocomplete", "new-password");
     }
@@ -2399,6 +2296,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setLoginCountryCode(hint.countryCode);
     }
     setSignupVerification(verifying);
+    if (initialMode === "signup" && !verifying) prepareFreshSignup();
     setEmailVisible(window.localStorage.getItem("rtr-email-visible") !== "false");
     window.sessionStorage.removeItem("rtr-signup-email");
     // Only restore an email for the OTP verification screen — never pre-fill
@@ -2477,9 +2375,31 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     }
   }
 
+  // Purge every trace of a previous session before a fresh signup so Chrome
+  // can never mix an old user's cookies, storage, or wallet with the new one.
+  function prepareFreshSignup() {
+    try {
+      void fetch("/api/auth/logout", { method: "POST", cache: "no-store", credentials: "same-origin" })
+        .catch(() => undefined);
+    } catch {}
+    try {
+      document.cookie.split(";").forEach((cookie) => {
+        const name = cookie.trim().split("=")[0];
+        if (name?.startsWith("sb-")) {
+          document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+        }
+      });
+      window.sessionStorage.clear();
+      window.localStorage.removeItem(LAST_LOGIN_HINT_STORAGE_KEY);
+    } catch {}
+    void supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    void disconnectWalletSessions().catch(() => undefined);
+  }
+
   // Switching to signup must never inherit the remembered login identity or
   // any half-typed credentials — every signup field starts empty.
   function switchToSignup() {
+    prepareFreshSignup();
     setMode("signup");
     setMessage(null);
     setShowDobInfo(false);
@@ -2681,14 +2601,13 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   async function submitLogin(pin: string) {
     if (busy || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7) || pin.length !== 6) return;
     const submittedPin = pin;
-    // eslint-disable-next-line react-hooks/immutability
     if (pinInput.current) pinInput.current.value = "";
     setPinState("");
     setBusy(true);
     setMessage(null);
     try {
      // Instant login: the server route verifies the PIN and returns a session
-     // directly — no Turnstile wait on the returning-user path.
+     // directly.
      const response = await fetch("/api/auth/login", {
        method: "POST",
        headers: { "Content-Type": "application/json" },
@@ -2720,7 +2639,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
        setMessage("Signed in, but the session could not be restored. Please try again.");
        return;
      }
-     resetCaptcha();
 
       const { data: authenticatedSession, error: authenticatedSessionError } = await supabase.auth.getSession();
       if (authenticatedSessionError) throw authenticatedSessionError;
@@ -2806,8 +2724,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setMessage("Enter and confirm a matching 6-digit Payment PIN.");
       return;
     }
-    const signupAttempt = mode === "signup";
-    let signupCompleted = false;
+    if (mode === "signup") prepareFreshSignup();
     setBusy(true);
     setMessage(null);
     try {
@@ -2852,7 +2769,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
 
-      const activeCaptchaToken = await resolveCaptchaToken();
       const signupCompletionToken = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
         (byte) => byte.toString(16).padStart(2, "0"),
@@ -2872,13 +2788,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             preferred_language: language,
             signup_completion_token: signupCompletionToken,
           },
-          captchaToken: activeCaptchaToken,
         },
       });
       if (result.error) {
-        setMessage(/captcha|turnstile/i.test(result.error.message)
-          ? "Cloudflare security verification failed. Please try again."
-          : result.error.message);
+        setMessage(result.error.message);
         return;
       }
       if (!result.data.user) {
@@ -2886,9 +2799,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
 
-      const completionCaptchaToken = turnstileSiteKey
-        ? await resolveFreshCaptchaToken()
-        : undefined;
       const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2903,7 +2813,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           preferredLanguage: language,
           referralCode: referralCode.trim().toUpperCase() || null,
           signupCompletionToken,
-          captchaToken: completionCaptchaToken,
         }),
       });
       const completeSignupBody = await completeSignupResponse.json() as {
@@ -2927,8 +2836,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         setMessage(completeSignupBody.error || "Unable to complete account setup. Please try again.");
         return;
       }
-      signupCompleted = true;
-      resetCaptcha();
       setPinState("");
       setConfirmPin("");
       setPaymentPin("");
@@ -2945,7 +2852,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     } catch {
       setMessage("Unable to complete your request right now. Please try again.");
     } finally {
-      if (signupAttempt && !signupCompleted) retryCaptcha();
       setBusy(false);
     }
   }
@@ -2967,7 +2873,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         return;
       }
       setPinState("");
-      // eslint-disable-next-line react-hooks/immutability
       if (pinInput.current) pinInput.current.value = "";
       setConfirmPin("");
       setRecoveryVerification(false);
@@ -3199,43 +3104,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {isSignup && authLegalLinks}
-          {isSignup && turnstileSiteKey && captchaWidgetVisible && <div style={{ minHeight: 65, display: "flex", alignItems: "center", justifyContent: "center", background: "#0f1b22", border: "1px solid #213743", borderRadius: "10px", margin: "12px 0", overflow: "hidden" }}>
-            <Turnstile
-            id="rtr-signup-turnstile"
-            ref={turnstileRef}
-            siteKey={turnstileSiteKey}
-            options={{
-              theme: "dark",
-              size: "normal",
-              execution: "execute",
-              appearance: "always",
-              retry: "never",
-              refreshExpired: "manual",
-              refreshTimeout: "manual",
-            }}
-            scriptOptions={{
-              onError: () => {
-                console.warn("[Turnstile] Script failed to load; continuing without captcha");
-                captchaScriptLoadedRef.current = true;
-                setCaptchaWidgetVisible(false);
-                setCaptchaSkipped(true);
-              },
-            }}
-            onLoadScript={() => {
-              captchaScriptLoadedRef.current = true;
-              setCaptchaSkipped(false);
-            }}
-            onSuccess={handleCaptchaSuccess}
-            onExpire={retryCaptcha}
-            onError={handleCaptchaError}
-            onTimeout={retryCaptcha}
-            />
-          </div>}
-          {isSignup && captchaSkipped && (
-            <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#8fa3b0", textAlign: "center" }}>
-              Security check skipped for this browser.
-            </p>
-          )}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
