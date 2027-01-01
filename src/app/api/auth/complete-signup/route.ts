@@ -42,12 +42,14 @@ function errorText(error: { message: string; details: string; hint: string }) {
   return `${error.message} ${error.details} ${error.hint}`.toLowerCase();
 }
 
-// Cloudflare error codes that indicate an infrastructure/browser problem
-// rather than a bot — signup proceeds anyway because the email OTP in Step 2
-// is the real human check.
-const TURNSTILE_SOFT_ERROR_CODES = new Set([
-  "timeout-or-duplicate",
-  "invalid-input-secret",
+// Only these Cloudflare error codes indicate a genuinely invalid/bot token.
+// Everything else (timeouts, domain mismatches on preview/mobile browsers,
+// secret/config issues, internal Cloudflare errors, network blips) is treated
+// as inconclusive and signup proceeds — the 6-digit email OTP in Step 2 is
+// the real human check.
+const TURNSTILE_HARD_ERROR_CODES = new Set([
+  "invalid-input-response",
+  "bad-request",
 ]);
 
 async function verifyTurnstileToken(
@@ -69,8 +71,8 @@ async function verifyTurnstileToken(
     if (result.success === true) return "verified";
     if (result.success === false) {
       const codes = Array.isArray(result["error-codes"]) ? result["error-codes"] : [];
-      const softFailure = codes.some((code) => typeof code === "string" && TURNSTILE_SOFT_ERROR_CODES.has(code));
-      return softFailure ? "unknown" : "rejected";
+      const hardFailure = codes.some((code) => typeof code === "string" && TURNSTILE_HARD_ERROR_CODES.has(code));
+      return hardFailure ? "rejected" : "unknown";
     }
     return "unknown";
   } catch (error) {

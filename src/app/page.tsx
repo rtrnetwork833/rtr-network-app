@@ -2188,11 +2188,13 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [captchaSkipped, setCaptchaSkipped] = useState(false);
+  const [captchaWidgetVisible, setCaptchaWidgetVisible] = useState(true);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
   const captchaErrorCountRef = useRef(0);
   const captchaRetryFrameRef = useRef<number | null>(null);
+  const captchaScriptLoadedRef = useRef(false);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
@@ -2323,11 +2325,26 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   useEffect(() => {
     captchaTokenRef.current = null;
     captchaErrorCountRef.current = 0;
+    captchaScriptLoadedRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCaptchaWidgetVisible(true);
     if (!turnstileSiteKey || mode !== "signup" || signupVerification) return;
     const timer = window.setTimeout(() => {
       turnstileRef.current?.execute();
     }, 250);
-    return () => window.clearTimeout(timer);
+    // If the Cloudflare script/widget never mounts within 4s (slow mobile
+    // browsers, blocked challenges.cloudflare.com), hide the box entirely —
+    // signup must never wait on it.
+    const failSafe = window.setTimeout(() => {
+      if (!captchaScriptLoadedRef.current) {
+        setCaptchaWidgetVisible(false);
+        setCaptchaSkipped(true);
+      }
+    }, 4_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(failSafe);
+    };
   }, [turnstileSiteKey, mode, signupVerification]);
 
   useEffect(() => () => {
@@ -2360,6 +2377,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       ? savedMode
       : urlReferral ? "signup" : "login";
     const hint = readLastLoginHint();
+    const verifying = window.sessionStorage.getItem("rtr-signup-verification") === "true";
     setMode(initialMode);
     setLoginHint(hint);
     if (initialMode === "login" && hint) {
@@ -2368,26 +2386,30 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setLoginPhone(hint.phone);
       setLoginCountryCode(hint.countryCode);
     }
-    setSignupVerification(window.sessionStorage.getItem("rtr-signup-verification") === "true");
+    setSignupVerification(verifying);
     setEmailVisible(window.localStorage.getItem("rtr-email-visible") !== "false");
     window.sessionStorage.removeItem("rtr-signup-email");
-    setEmail((current) => {
-      if (current.trim()) return current;
-      const urlEmail = new URLSearchParams(window.location.search).get("email")?.trim();
-      if (urlEmail) return urlEmail;
-      try {
-        const pending = JSON.parse(window.sessionStorage.getItem("rtr_pending_verification") ?? "null") as { email?: unknown; expiresAt?: unknown } | null;
-        if (
-          pending &&
-          typeof pending.email === "string" &&
-          pending.email.trim() &&
-          (typeof pending.expiresAt !== "number" || pending.expiresAt > Date.now())
-        ) {
-          return pending.email.trim();
-        }
-      } catch {}
-      return current;
-    });
+    // Only restore an email for the OTP verification screen — never pre-fill
+    // the signup form with a previous user's login hint.
+    if (verifying) {
+      setEmail((current) => {
+        if (current.trim()) return current;
+        const urlEmail = new URLSearchParams(window.location.search).get("email")?.trim();
+        if (urlEmail) return urlEmail;
+        try {
+          const pending = JSON.parse(window.sessionStorage.getItem("rtr_pending_verification") ?? "null") as { email?: unknown; expiresAt?: unknown } | null;
+          if (
+            pending &&
+            typeof pending.email === "string" &&
+            pending.email.trim() &&
+            (typeof pending.expiresAt !== "number" || pending.expiresAt > Date.now())
+          ) {
+            return pending.email.trim();
+          }
+        } catch {}
+        return current;
+      });
+    }
     const resendCooldownUntil = Number(window.sessionStorage.getItem("rtr-resend-cooldown-until") ?? 0);
     if (Number.isFinite(resendCooldownUntil) && resendCooldownUntil > Date.now()) {
       setResendSeconds(Math.min(60, Math.max(0, Math.ceil((resendCooldownUntil - Date.now()) / 1000))));
@@ -2441,6 +2463,24 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     } catch (error) {
       console.error("Unable to clear the remembered login identifier:", error);
     }
+  }
+
+  // Switching to signup must never inherit the remembered login identity or
+  // any half-typed credentials — every signup field starts empty.
+  function switchToSignup() {
+    setMode("signup");
+    setMessage(null);
+    setShowDobInfo(false);
+    setEmail("");
+    setProfilePreview(null);
+    setFullName("");
+    setDateOfBirth("");
+    setSignupPhone("");
+    setSignupCountryCode("+234");
+    setPinState("");
+    setConfirmPin("");
+    setPaymentPin("");
+    setConfirmPaymentPin("");
   }
 
   useEffect(() => {
@@ -3082,7 +3122,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           <button className="primary-button auth-submit" type="submit" disabled={busy || !pinIsValid || lockoutSecondsLeft > 0 || (loginMethod === "email" ? !email.trim() : loginPhone.length < 7)}>{busy ? t("Verifying secure PIN...") : t("Log in")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("recovery"); setRecoveryVerification(false); setRecoveryCode(""); setRecoveryPassword(""); setMessage(null); setPinState(""); }}>{t("Forgot your PIN?")}</button>
-        <button type="button" className="auth-switch" onClick={() => { setMode("signup"); setMessage(null); setPinState(""); }}>{t("Need an account? Sign up")}</button>
+        <button type="button" className="auth-switch" onClick={switchToSignup}>{t("Need an account? Sign up")}</button>
         {authLegalLinks}
       </div>
       {languagePickerModal}
@@ -3113,8 +3153,8 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         <h1>{t(isRecovery ? "Recover your account" : "Create your account")}</h1>
         <p>{isRecovery ? "Verify your registered details to receive a secure password reset code." : "Create a secure account for your persistent node dashboard."}</p>
         <form autoComplete="off" onSubmit={submit}>
-          {isSignup && <label>{t("Full name")}<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="name" /></label>}
-          <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" /></label>
+          {isSignup && <label>{t("Full name")}<input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} required autoComplete="off" /></label>}
+          <label>{t("Email address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete={isSignup ? "off" : "email"} /></label>
           {isSignup && <PhoneNumberField
             id="signup-phone"
             countryCode={signupCountryCode}
@@ -3145,7 +3185,8 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {isSignup && authLegalLinks}
-          {isSignup && turnstileSiteKey && <Turnstile
+          {isSignup && turnstileSiteKey && captchaWidgetVisible && <div style={{ minHeight: 65, display: "flex", alignItems: "center", justifyContent: "center", background: "#0f1b22", border: "1px solid #213743", borderRadius: "10px", margin: "12px 0", overflow: "hidden" }}>
+            <Turnstile
             id="rtr-signup-turnstile"
             ref={turnstileRef}
             siteKey={turnstileSiteKey}
@@ -3161,15 +3202,21 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             scriptOptions={{
               onError: () => {
                 console.warn("[Turnstile] Script failed to load; continuing without captcha");
+                captchaScriptLoadedRef.current = true;
+                setCaptchaWidgetVisible(false);
                 setCaptchaSkipped(true);
               },
             }}
-            onLoadScript={() => setCaptchaSkipped(false)}
+            onLoadScript={() => {
+              captchaScriptLoadedRef.current = true;
+              setCaptchaSkipped(false);
+            }}
             onSuccess={handleCaptchaSuccess}
             onExpire={retryCaptcha}
             onError={handleCaptchaError}
             onTimeout={retryCaptcha}
-          />}
+            />
+          </div>}
           {isSignup && captchaSkipped && (
             <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#8fa3b0", textAlign: "center" }}>
               Security check skipped for this browser.
