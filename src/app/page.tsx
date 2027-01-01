@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import {
   Activity,
   ArrowLeft,
@@ -2209,6 +2210,11 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
+  const turnstileRef = useRef<TurnstileInstance | null>(null);
+  const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
+  const captchaErrorCountRef = useRef(0);
+  const captchaRetryFrameRef = useRef<number | null>(null);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
     { key: "terms", label: "Terms of Service" },
@@ -2232,6 +2238,32 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       ))}
     </nav>
   );
+  const resetCaptcha = () => {
+    captchaTokenRef.current = null;
+    captchaErrorCountRef.current = 0;
+    turnstileRef.current?.reset();
+  };
+  const retryCaptcha = () => {
+    captchaTokenRef.current = null;
+    turnstileRef.current?.reset();
+    if (captchaRetryFrameRef.current !== null) {
+      window.cancelAnimationFrame(captchaRetryFrameRef.current);
+    }
+    captchaRetryFrameRef.current = window.requestAnimationFrame(() => {
+      captchaRetryFrameRef.current = null;
+      turnstileRef.current?.execute();
+    });
+  };
+  const handleCaptchaSuccess = (token: string) => {
+    captchaTokenRef.current = { value: token, createdAt: Date.now() };
+    captchaErrorCountRef.current = 0;
+  };
+  const handleCaptchaError = () => {
+    captchaTokenRef.current = null;
+    if (captchaErrorCountRef.current >= 1) return;
+    captchaErrorCountRef.current += 1;
+    retryCaptcha();
+  };
   const languagePickerModal = languagePickerOpen ? (
     <LanguagePickerModal
       selectedLanguage={language}
@@ -2261,6 +2293,65 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     }, 1000);
     return () => window.clearInterval(timer);
   }, [lockoutActive]);
+
+  // Invisible Turnstile: reuse a fresh token (<4min old), otherwise execute
+  // the widget and wait up to `timeoutMs` for the callback. Returns
+  // undefined on timeout so signup can still proceed — Supabase captcha is
+  // best-effort here and the email OTP remains the real check.
+  const resolveCaptchaToken = async (timeoutMs = 5_000): Promise<string | undefined> => {
+    const cachedToken = captchaTokenRef.current;
+    if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
+      return cachedToken.value;
+    }
+    const widget = turnstileRef.current;
+    if (!turnstileSiteKey || !widget) return undefined;
+    try {
+      if (cachedToken) {
+        captchaTokenRef.current = null;
+        widget.reset();
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      }
+      widget.execute();
+      return await widget.getResponsePromise(timeoutMs);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // Turnstile tokens are single-use — always mint a fresh one for resend.
+  const resolveFreshCaptchaToken = async (timeoutMs = 5_000): Promise<string | undefined> => {
+    const widget = turnstileRef.current;
+    if (!turnstileSiteKey || !widget) return undefined;
+    captchaTokenRef.current = null;
+    widget.reset();
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    const activeWidget = turnstileRef.current;
+    if (!activeWidget) return undefined;
+    try {
+      activeWidget.execute();
+      return await activeWidget.getResponsePromise(timeoutMs);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // Warm the invisible widget as soon as the signup form appears so a token
+  // is usually ready before the user clicks CREATE ACCOUNT.
+  useEffect(() => {
+    captchaTokenRef.current = null;
+    captchaErrorCountRef.current = 0;
+    if (!turnstileSiteKey || mode !== "signup" || signupVerification) return;
+    const timer = window.setTimeout(() => {
+      turnstileRef.current?.execute();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [turnstileSiteKey, mode, signupVerification]);
+
+  useEffect(() => () => {
+    if (captchaRetryFrameRef.current !== null) {
+      window.cancelAnimationFrame(captchaRetryFrameRef.current);
+    }
+  }, []);
 
   const pinInput = useRef<HTMLInputElement>(null);
   const loginForm = useRef<HTMLFormElement>(null);
@@ -2583,7 +2674,15 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setMessage(null);
     setResendConfirmation(null);
     try {
-      const result = await supabase.auth.resend({ type: "signup", email: resendEmail });
+      // Resend also needs a fresh single-use captcha token for Supabase's
+      // captcha protection.
+      const captchaToken = await resolveFreshCaptchaToken();
+      const result = await supabase.auth.resend({
+        type: "signup",
+        email: resendEmail,
+        options: { captchaToken },
+      });
+      resetCaptcha();
       if (result.error) {
         setMessage(result.error.message);
         return;
@@ -2776,6 +2875,9 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       const normalizedEmail = email.trim().toLowerCase();
       const phoneE164 = `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`;
       const rtrAccountNumber = normalizedPhone.replace(/^0+/, "");
+      // Supabase captcha protection requires a token — wait briefly for the
+      // invisible widget, then proceed regardless (email OTP is the gate).
+      const captchaToken = await resolveCaptchaToken();
       const result = await supabase.auth.signUp({
         email: normalizedEmail,
         password: pinState,
@@ -2788,8 +2890,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             preferred_language: language,
             signup_completion_token: signupCompletionToken,
           },
+          captchaToken,
         },
       });
+      resetCaptcha();
       if (result.error) {
         setMessage(result.error.message);
         return;
@@ -2947,6 +3051,28 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying code...")}</> : t("Verify Email & Continue")}
           </button>
         </form>
+        {turnstileSiteKey && <div style={{ display: "none" }} aria-hidden="true">
+          <Turnstile
+            id="rtr-verify-turnstile"
+            ref={turnstileRef}
+            siteKey={turnstileSiteKey}
+            options={{
+              theme: "dark",
+              size: "invisible",
+              execution: "render",
+              retry: "never",
+              refreshExpired: "manual",
+              refreshTimeout: "manual",
+            }}
+            scriptOptions={{
+              onError: () => console.warn("[Turnstile] Script failed to load; continuing without captcha"),
+            }}
+            onSuccess={handleCaptchaSuccess}
+            onExpire={retryCaptcha}
+            onError={handleCaptchaError}
+            onTimeout={retryCaptcha}
+          />
+        </div>}
         <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
         <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0 || !email.trim()} onClick={() => void resendSignupCode()}>
           {busy ? <><LoaderCircle size={14} aria-hidden="true" className="animate-spin" /> {t("Sending...")}</> : t("Resend Code")}
@@ -3104,7 +3230,34 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {isSignup && authLegalLinks}
+          {isSignup && turnstileSiteKey && <div style={{ display: "none" }} aria-hidden="true">
+            <Turnstile
+              id="rtr-signup-turnstile"
+              ref={turnstileRef}
+              siteKey={turnstileSiteKey}
+              options={{
+                theme: "dark",
+                size: "invisible",
+                execution: "render",
+                retry: "never",
+                refreshExpired: "manual",
+                refreshTimeout: "manual",
+              }}
+              scriptOptions={{
+                onError: () => console.warn("[Turnstile] Script failed to load; continuing without captcha"),
+              }}
+              onSuccess={handleCaptchaSuccess}
+              onExpire={retryCaptcha}
+              onError={handleCaptchaError}
+              onTimeout={retryCaptcha}
+            />
+          </div>}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          {isSignup && turnstileSiteKey && (
+            <p style={{ margin: "10px 0 0", fontSize: "11px", color: "#8fa3b0", textAlign: "center", letterSpacing: "0.02em" }}>
+              Protected by Cloudflare Turnstile
+            </p>
+          )}
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>
       </div>
