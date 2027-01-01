@@ -627,6 +627,7 @@ export default function Home() {
     setWalletOnboarding(false);
     window.sessionStorage.removeItem("rtr-wallet-onboarding");
     window.sessionStorage.removeItem("rtr_pending_onboarding");
+    window.sessionStorage.removeItem("rtr_onboarding_step");
   }, []);
 
   useEffect(() => {
@@ -682,12 +683,28 @@ export default function Home() {
   }, [queryClient]);
 
   useEffect(() => {
+    const onboardingPending =
+      window.sessionStorage.getItem("rtr-wallet-onboarding") === "true" ||
+      window.sessionStorage.getItem("rtr_onboarding_step") === "wallet_setup";
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (window.sessionStorage.getItem("rtr-wallet-onboarding") === "true") setWalletOnboarding(true);
+    if (onboardingPending) setWalletOnboarding(true);
     const handleOnboarding = () => setWalletOnboarding(true);
     window.addEventListener("rtr-wallet-onboarding", handleOnboarding);
     return () => window.removeEventListener("rtr-wallet-onboarding", handleOnboarding);
   }, []);
+
+  // A verified session that is still in the wallet_setup step must always
+  // render the Reown activation screen — never the dashboard or login.
+  useEffect(() => {
+    if (!user) return;
+    if (
+      window.sessionStorage.getItem("rtr-wallet-onboarding") === "true" ||
+      window.sessionStorage.getItem("rtr_onboarding_step") === "wallet_setup"
+    ) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setWalletOnboarding(true);
+    }
+  }, [user]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -759,11 +776,23 @@ export default function Home() {
     const applySession = async (session: Session | null, forceProfileRefresh = false) => {
       const requestGeneration = ++sessionValidationGeneration;
       if (session) {
-        try {
-          const response = await fetch("/api/auth/session", {
+        // The rtr_session cookie can lag a few hundred ms behind SIGNED_IN
+        // (it is synced by a parallel request), so retry the validation once
+        // before treating the session as unauthenticated.
+        let sessionCheck = await fetch("/api/auth/session", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!sessionCheck.ok && cancelled === false) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+          if (cancelled || requestGeneration !== sessionValidationGeneration) return;
+          sessionCheck = await fetch("/api/auth/session", {
             cache: "no-store",
             credentials: "same-origin",
           });
+        }
+        try {
+          const response = sessionCheck;
           const payload = await response.json().catch(() => ({})) as { user?: { id?: string } };
           if (cancelled || requestGeneration !== sessionValidationGeneration) return;
           if (!response.ok || payload.user?.id !== session.user.id) {
@@ -2454,6 +2483,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       window.sessionStorage.removeItem("rtr-signup-email");
       window.sessionStorage.removeItem("rtr-wallet-onboarding");
       window.sessionStorage.removeItem("rtr_pending_onboarding");
+      window.sessionStorage.removeItem("rtr_onboarding_step");
       window.sessionStorage.removeItem("rtr_pending_verification");
       window.sessionStorage.removeItem("rtr-resend-cooldown-until");
     };
@@ -2544,6 +2574,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
 
       // Persist onboarding state only after SIGNED_IN has fired — the auth
       // listener clears sessionStorage during sign-in.
+      window.sessionStorage.setItem("rtr_onboarding_step", "wallet_setup");
       window.sessionStorage.setItem("rtr_pending_onboarding", JSON.stringify({
         userId: session.user.id,
         email: verifyEmail,
@@ -2671,6 +2702,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       }
       if (walletSetupRequired) {
         try {
+          window.sessionStorage.setItem("rtr_onboarding_step", "wallet_setup");
           window.sessionStorage.setItem("rtr_pending_onboarding", JSON.stringify({
             userId: session.user.id,
             email: hintEmail,

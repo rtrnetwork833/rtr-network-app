@@ -85,8 +85,10 @@ export async function POST(request: Request) {
   const refreshToken = typeof verifyPayload.refresh_token === "string" ? verifyPayload.refresh_token : null;
   const expiresIn = typeof verifyPayload.expires_in === "number" ? verifyPayload.expires_in : 3600;
   const response = NextResponse.json({
+    success: true,
     verified: true,
-    user: { id: userId, email: verifiedEmail },
+    nextStep: "wallet_setup",
+    user: { id: userId, email: verifiedEmail, wallet_address: null },
     access_token: accessToken,
     refresh_token: refreshToken,
     expires_in: expiresIn,
