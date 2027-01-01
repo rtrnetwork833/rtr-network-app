@@ -2187,6 +2187,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
+  const [captchaSkipped, setCaptchaSkipped] = useState(false);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
@@ -2219,6 +2220,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const resetCaptcha = () => {
     captchaTokenRef.current = null;
     captchaErrorCountRef.current = 0;
+    setCaptchaSkipped(false);
     turnstileRef.current?.reset();
   };
   const retryCaptcha = () => {
@@ -2235,10 +2237,14 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const handleCaptchaSuccess = (token: string) => {
     captchaTokenRef.current = { value: token, createdAt: Date.now() };
     captchaErrorCountRef.current = 0;
+    setCaptchaSkipped(false);
   };
   const handleCaptchaError = () => {
     captchaTokenRef.current = null;
-    if (captchaErrorCountRef.current >= 1) return;
+    if (captchaErrorCountRef.current >= 1) {
+      setCaptchaSkipped(true);
+      return;
+    }
     captchaErrorCountRef.current += 1;
     retryCaptcha();
   };
@@ -2272,8 +2278,11 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     return () => window.clearInterval(timer);
   }, [lockoutActive]);
 
-  // Reuse a fresh token, otherwise execute the invisible widget and wait briefly for it.
-  const resolveCaptchaToken = async (timeoutMs = 3_000): Promise<string | undefined> => {
+  // Reuse a fresh token, otherwise execute the widget and wait briefly for it.
+  // Mobile browsers (XBrowser, Opera Mini, in-app webviews) can stall the
+  // challenge — after ~6s we skip captcha silently; the email OTP is the
+  // real human check.
+  const resolveCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
     const cachedToken = captchaTokenRef.current;
     if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
       return cachedToken.value;
@@ -2289,11 +2298,12 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       widget.execute();
       return await widget.getResponsePromise(timeoutMs);
     } catch {
+      setCaptchaSkipped(true);
       return undefined;
     }
   };
 
-  const resolveFreshCaptchaToken = async (timeoutMs = 3_000): Promise<string | undefined> => {
+  const resolveFreshCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
     const widget = turnstileRef.current;
     if (!turnstileSiteKey || !widget) return undefined;
     captchaTokenRef.current = null;
@@ -2305,6 +2315,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       activeWidget.execute();
       return await activeWidget.getResponsePromise(timeoutMs);
     } catch {
+      setCaptchaSkipped(true);
       return undefined;
     }
   };
@@ -3131,32 +3142,39 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             </div>
             <label>{t("Referral Code (Optional)")}<input type="text" value={referralCode} onChange={(event) => setReferralCode(event.target.value.toUpperCase())} disabled={referralLocked} maxLength={32} autoComplete="off" placeholder="e.g. RTR-1A2B3C4D" /></label>
             {referralLocked && <div className="referral-locked-note">{t("Referral applied from your invite link.")}</div>}
-            {turnstileSiteKey && !signupVerification && <Turnstile
-              id="rtr-signup-turnstile"
-              ref={turnstileRef}
-              siteKey={turnstileSiteKey}
-              options={{
-                theme: "dark",
-                size: "invisible",
-                execution: "execute",
-                appearance: "interaction-only",
-                retry: "never",
-                refreshExpired: "manual",
-                refreshTimeout: "manual",
-              }}
-              scriptOptions={{
-                onError: () => {
-                  console.warn("[Turnstile] Script failed to load; continuing without captcha");
-                },
-              }}
-              onSuccess={handleCaptchaSuccess}
-              onExpire={retryCaptcha}
-              onError={handleCaptchaError}
-              onTimeout={retryCaptcha}
-            />}
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {isSignup && authLegalLinks}
+          {isSignup && turnstileSiteKey && <Turnstile
+            id="rtr-signup-turnstile"
+            ref={turnstileRef}
+            siteKey={turnstileSiteKey}
+            options={{
+              theme: "dark",
+              size: "normal",
+              execution: "execute",
+              appearance: "always",
+              retry: "never",
+              refreshExpired: "manual",
+              refreshTimeout: "manual",
+            }}
+            scriptOptions={{
+              onError: () => {
+                console.warn("[Turnstile] Script failed to load; continuing without captcha");
+                setCaptchaSkipped(true);
+              },
+            }}
+            onLoadScript={() => setCaptchaSkipped(false)}
+            onSuccess={handleCaptchaSuccess}
+            onExpire={retryCaptcha}
+            onError={handleCaptchaError}
+            onTimeout={retryCaptcha}
+          />}
+          {isSignup && captchaSkipped && (
+            <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#8fa3b0", textAlign: "center" }}>
+              Security check skipped for this browser.
+            </p>
+          )}
           <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
         </form>
         <button type="button" className="auth-switch" onClick={() => { setMode("login"); setMessage(null); setShowDobInfo(false); }}>{t("Back to log in")}</button>

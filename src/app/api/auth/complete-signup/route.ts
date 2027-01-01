@@ -42,12 +42,20 @@ function errorText(error: { message: string; details: string; hint: string }) {
   return `${error.message} ${error.details} ${error.hint}`.toLowerCase();
 }
 
+// Cloudflare error codes that indicate an infrastructure/browser problem
+// rather than a bot — signup proceeds anyway because the email OTP in Step 2
+// is the real human check.
+const TURNSTILE_SOFT_ERROR_CODES = new Set([
+  "timeout-or-duplicate",
+  "invalid-input-secret",
+]);
+
 async function verifyTurnstileToken(
   secret: string,
   token: string,
 ): Promise<"verified" | "rejected" | "unknown"> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
@@ -57,9 +65,13 @@ async function verifyTurnstileToken(
       signal: controller.signal,
     });
     if (!response.ok) return "unknown";
-    const result = await response.json() as { success?: unknown };
+    const result = await response.json() as { success?: unknown; "error-codes"?: unknown };
     if (result.success === true) return "verified";
-    if (result.success === false) return "rejected";
+    if (result.success === false) {
+      const codes = Array.isArray(result["error-codes"]) ? result["error-codes"] : [];
+      const softFailure = codes.some((code) => typeof code === "string" && TURNSTILE_SOFT_ERROR_CODES.has(code));
+      return softFailure ? "unknown" : "rejected";
+    }
     return "unknown";
   } catch (error) {
     console.error("Cloudflare Turnstile server verification request failed:", error);
@@ -170,7 +182,7 @@ export async function POST(request: Request) {
         );
       }
       if (verification === "unknown") {
-        console.warn("Cloudflare Turnstile siteverify unreachable; continuing signup for user:", userId);
+        console.warn("Cloudflare Turnstile verification inconclusive (timeout/domain/unreachable); continuing signup for user:", userId);
       }
     }
   }
