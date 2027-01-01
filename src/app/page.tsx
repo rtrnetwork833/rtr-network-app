@@ -2210,11 +2210,24 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
+  const [securityCheckPending, setSecurityCheckPending] = useState(false);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
   const captchaErrorCountRef = useRef(0);
   const captchaRetryFrameRef = useRef<number | null>(null);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+  // display:none prevents the invisible Turnstile iframe from executing on
+  // some browsers — park it off-screen instead so the challenge always runs.
+  const turnstileHiddenStyle: React.CSSProperties = {
+    position: "fixed",
+    left: "-9999px",
+    top: "0",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    opacity: 0,
+    pointerEvents: "none",
+  };
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
     { key: "terms", label: "Terms of Service" },
@@ -2296,15 +2309,21 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
 
   // Invisible Turnstile: reuse a fresh token (<4min old), otherwise execute
   // the widget and wait up to `timeoutMs` for the callback. Returns
-  // undefined on timeout so signup can still proceed — Supabase captcha is
-  // best-effort here and the email OTP remains the real check.
-  const resolveCaptchaToken = async (timeoutMs = 5_000): Promise<string | undefined> => {
+  // undefined on failure — callers must NOT send an empty token to Supabase.
+  const resolveCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
     const cachedToken = captchaTokenRef.current;
     if (cachedToken && Date.now() - cachedToken.createdAt < 240_000) {
       return cachedToken.value;
     }
+    if (!turnstileSiteKey) {
+      console.warn("[Turnstile] NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured.");
+      return undefined;
+    }
     const widget = turnstileRef.current;
-    if (!turnstileSiteKey || !widget) return undefined;
+    if (!widget) {
+      console.warn("[Turnstile] Widget is not mounted yet — cannot generate a token.");
+      return undefined;
+    }
     try {
       if (cachedToken) {
         captchaTokenRef.current = null;
@@ -2313,27 +2332,42 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       }
       widget.execute();
       return await widget.getResponsePromise(timeoutMs);
-    } catch {
+    } catch (error) {
+      console.warn("[Turnstile] Token generation failed:", error);
       return undefined;
     }
   };
 
   // Turnstile tokens are single-use — always mint a fresh one for resend.
-  const resolveFreshCaptchaToken = async (timeoutMs = 5_000): Promise<string | undefined> => {
+  const resolveFreshCaptchaToken = async (timeoutMs = 6_000): Promise<string | undefined> => {
+    if (!turnstileSiteKey) {
+      console.warn("[Turnstile] NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured.");
+      return undefined;
+    }
     const widget = turnstileRef.current;
-    if (!turnstileSiteKey || !widget) return undefined;
+    if (!widget) {
+      console.warn("[Turnstile] Widget is not mounted yet — cannot generate a token.");
+      return undefined;
+    }
     captchaTokenRef.current = null;
     widget.reset();
     await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     const activeWidget = turnstileRef.current;
-    if (!activeWidget) return undefined;
+    if (!activeWidget) {
+      console.warn("[Turnstile] Widget unmounted during token refresh.");
+      return undefined;
+    }
     try {
       activeWidget.execute();
       return await activeWidget.getResponsePromise(timeoutMs);
-    } catch {
+    } catch (error) {
+      console.warn("[Turnstile] Fresh token generation failed:", error);
       return undefined;
     }
   };
+
+  const CAPTCHA_UNAVAILABLE_MESSAGE =
+    "Security verification could not initialize in this browser. Please enable JavaScript and cookies for this site, or try again in Chrome or Safari.";
 
   // Warm the invisible widget as soon as the signup form appears so a token
   // is usually ready before the user clicks CREATE ACCOUNT.
@@ -2675,8 +2709,15 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setResendConfirmation(null);
     try {
       // Resend also needs a fresh single-use captcha token for Supabase's
-      // captcha protection.
+      // captcha protection — never send an empty one.
+      setSecurityCheckPending(true);
       const captchaToken = await resolveFreshCaptchaToken();
+      setSecurityCheckPending(false);
+      if (!captchaToken) {
+        resetCaptcha();
+        setMessage(CAPTCHA_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const result = await supabase.auth.resend({
         type: "signup",
         email: resendEmail,
@@ -2875,9 +2916,16 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       const normalizedEmail = email.trim().toLowerCase();
       const phoneE164 = `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`;
       const rtrAccountNumber = normalizedPhone.replace(/^0+/, "");
-      // Supabase captcha protection requires a token — wait briefly for the
-      // invisible widget, then proceed regardless (email OTP is the gate).
+      // Supabase captcha protection requires a token — wait up to 6s for the
+      // invisible widget. Never send an empty token: fail loudly instead.
+      setSecurityCheckPending(true);
       const captchaToken = await resolveCaptchaToken();
+      setSecurityCheckPending(false);
+      if (!captchaToken) {
+        resetCaptcha();
+        setMessage(CAPTCHA_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const result = await supabase.auth.signUp({
         email: normalizedEmail,
         password: pinState,
@@ -3051,7 +3099,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
             {busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying code...")}</> : t("Verify Email & Continue")}
           </button>
         </form>
-        {turnstileSiteKey && <div style={{ display: "none" }} aria-hidden="true">
+        {turnstileSiteKey && <div style={turnstileHiddenStyle} aria-hidden="true">
           <Turnstile
             id="rtr-verify-turnstile"
             ref={turnstileRef}
@@ -3230,7 +3278,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           </>}
           {message && <div className="auth-message" role="alert">{message}</div>}
           {isSignup && authLegalLinks}
-          {isSignup && turnstileSiteKey && <div style={{ display: "none" }} aria-hidden="true">
+          {isSignup && turnstileSiteKey && <div style={turnstileHiddenStyle} aria-hidden="true">
             <Turnstile
               id="rtr-signup-turnstile"
               ref={turnstileRef}
@@ -3252,7 +3300,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
               onTimeout={retryCaptcha}
             />
           </div>}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (securityCheckPending ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying security...")}</> : isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
           {isSignup && turnstileSiteKey && (
             <p style={{ margin: "10px 0 0", fontSize: "11px", color: "#8fa3b0", textAlign: "center", letterSpacing: "0.02em" }}>
               Protected by Cloudflare Turnstile
