@@ -69,6 +69,10 @@ const appKit = createAppKit({
     onramp: true,
     swaps: false, // Disabled native Reown swap in favor of fee-earning LI.FI swap
     email: true,
+    // Keep the post-login surface minimal: no analytics calls and no
+    // "regular wallet" upsell list inside the email/social flow.
+    analytics: false,
+    emailShowWallets: false,
     socials: ['google', 'apple', 'github', 'facebook', 'x', 'discord', 'farcaster'],
   },
   themeMode: 'dark',

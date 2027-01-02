@@ -54,7 +54,7 @@ type WalletOnboardingProps = {
 
 export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOnboardingProps) {
   const { t } = useTranslation();
-  const { open } = useAppKit();
+  const { open, close } = useAppKit();
   const { address, isConnected } = useAppKitAccount();
   const { address: solanaAddress } = useAppKitAccount({ namespace: "solana" });
   const [phase, setPhase] = useState<"idle" | "provisioning" | "linking" | "error">("idle");
@@ -115,11 +115,14 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
 
   useEffect(() => {
     if (!isConnected || !address) return;
+    // Dismiss Reown's modal the instant the wallet connects — before it can
+    // flip to its internal account view ($0.00 / Buy Crypto / Receive).
+    void close().catch(() => undefined);
     pendingAddressRef.current = address;
     if (handledAddressRef.current === address) return;
     handledAddressRef.current = address;
     setPhase("provisioning");
-  }, [isConnected, address]);
+  }, [isConnected, address, close]);
 
   // Once the EVM wallet is connected, hold on "Finalizing your EVM & Solana
   // node wallet..." until the Solana namespace reports an address (or the
