@@ -1122,3 +1122,10 @@ button { font: inherit; }
 }
 .payment-pin-back:hover:not(:disabled) { color: #FFFFFF; background: #13264A; }
 .payment-pin-back:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Mandatory wallet onboarding: keep the Reown modal above everything. The
+   backdrop-dismiss lock itself is applied inside w3m-modal's shadow DOM by
+   WalletOnboarding (see lockAppKitModalBackdrop). */
+body.onboarding-wallet-locked w3m-modal {
+  z-index: 10000 !important;
+}

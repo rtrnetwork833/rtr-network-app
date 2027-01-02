@@ -15,6 +15,37 @@ const supabase = createClient();
 // with the EVM address only.
 const SOLANA_PROVISION_TIMEOUT_MS = 12_000;
 
+// Reown's <w3m-modal> closes when its backdrop overlay (wui-flex with
+// data-testid="w3m-modal-overlay" inside the shadow root) is clicked. During
+// mandatory onboarding we block clicks that land directly on that overlay so
+// an accidental outside tap can't dismiss the wallet window — the card's own
+// controls (including its X close button) are unaffected.
+function lockAppKitModalBackdrop() {
+  const patched = new WeakSet<HTMLElement>();
+  const patchModal = (modal: Element) => {
+    const host = modal as HTMLElement;
+    const shadow = host.shadowRoot;
+    if (!shadow || patched.has(host)) return;
+    patched.add(host);
+    shadow.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target as Element | null;
+        if (target?.getAttribute?.("data-testid") === "w3m-modal-overlay") {
+          event.stopPropagation();
+          event.preventDefault();
+        }
+      },
+      true,
+    );
+  };
+  const scan = () => document.querySelectorAll("w3m-modal").forEach(patchModal);
+  scan();
+  const observer = new MutationObserver(scan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
+
 type WalletOnboardingProps = {
   email: string;
   onComplete: () => void;
@@ -35,6 +66,17 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
   useEffect(() => {
     solanaAddressRef.current = solanaAddress ?? null;
   }, [solanaAddress]);
+
+  // While onboarding is mandatory, lock the Reown modal backdrop and expose
+  // the state to CSS via a body class.
+  useEffect(() => {
+    document.body.classList.add("onboarding-wallet-locked");
+    const disconnect = lockAppKitModalBackdrop();
+    return () => {
+      document.body.classList.remove("onboarding-wallet-locked");
+      disconnect();
+    };
+  }, []);
 
   const linkWallet = useCallback(async (walletAddress: string) => {
     setPhase("linking");

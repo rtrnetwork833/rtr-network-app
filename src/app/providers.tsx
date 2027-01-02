@@ -17,6 +17,7 @@ import { WagmiAdapter } from '@reown/appkit-adapter-wagmi';
 import { SolanaAdapter } from '@reown/appkit-adapter-solana';
 import { WagmiProvider, createStorage } from 'wagmi';
 import PaymentPinProvider from '@/components/PaymentPinProvider';
+import GlobalTurnstile from '@/components/GlobalTurnstile';
 import { LanguageProvider } from '@/context/LanguageContext';
 import { clearUserBrowserSession } from '@/lib/auth/clear-browser-session';
 import { createClient } from '@/lib/supabase/client';
@@ -91,17 +92,20 @@ export async function disconnectWalletSessions() {
 
 // Reown's SDK emits transient internal handshake rejections (e.g. "Inactive
 // Namespace Not Connected") while the Solana namespace finishes provisioning.
-// They are harmless — swallow them so they never reach global error UI.
-const TRANSIENT_REOWN_ERRORS = ["Inactive Namespace Not Connected"];
-
+// They are harmless — swallow them so they never reach global error UI or
+// toast surfaces.
 function isTransientReownError(value: unknown): boolean {
-  const text =
+  const text = (
     typeof value === "string"
       ? value
       : value instanceof Error
         ? value.message
-        : "";
-  return TRANSIENT_REOWN_ERRORS.some((fragment) => text.includes(fragment));
+        : ""
+  ).toLowerCase();
+  if (!text) return false;
+  if (text.includes("inactive namespace not connected")) return true;
+  // Any transient "namespace ... not connected" SDK handshake message.
+  return text.includes("namespace") && text.includes("not connected");
 }
 
 function TransientReownErrorFilter() {
@@ -201,6 +205,7 @@ export default function Providers({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <AuthSessionCacheBoundary />
         <TransientReownErrorFilter />
+        <GlobalTurnstile />
         <LanguageProvider>
           <PaymentPinProvider>{children}</PaymentPinProvider>
         </LanguageProvider>
