@@ -2727,18 +2727,19 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setMessage(null);
     setResendConfirmation(null);
     try {
-      // Best-effort fresh captcha token — Supabase's own 60s email cooldown
-      // already rate-limits resends, so a missing/uninitialized widget must
-      // never block the request.
+      // Resend goes through our API route, which forwards a fresh single-use
+      // Turnstile token to Supabase's /auth/v1/resend (Supabase verifies it
+      // server-side — the token is never validated twice).
       const captchaToken = await resolveFreshCaptchaToken();
-      const result = await supabase.auth.resend({
-        type: "signup",
-        email: resendEmail,
-        options: { captchaToken },
-      });
       resetCaptcha();
-      if (result.error) {
-        setMessage(result.error.message);
+      const response = await fetchWithTimeout("/api/auth/resend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resendEmail, captchaToken: captchaToken ?? null }),
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) {
+        setMessage(body.error || "Unable to resend the verification code right now. Please try again.");
         return;
       }
       setResendSeconds(60);
