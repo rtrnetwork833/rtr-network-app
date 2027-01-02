@@ -1223,7 +1223,14 @@ export default function Home() {
 
   if (splashVisible) return <SplashGate exiting={splashExiting} />;
   if (!user) return <AuthOverlay onSessionVerified={adoptVerifiedSession} />;
-  if (walletOnboarding) {
+  // Authenticated ≠ onboarded: read the onboarding flags synchronously during
+  // render so SIGNED_IN can never flash the dashboard before the effect that
+  // sets walletOnboarding state runs.
+  const onboardingPending = walletOnboarding || (typeof window !== "undefined" && (
+    window.sessionStorage.getItem("rtr-wallet-onboarding") === "true" ||
+    window.sessionStorage.getItem("rtr_onboarding_step") === "wallet_setup"
+  ));
+  if (onboardingPending) {
     return (
       <WalletOnboarding
         email={user.email ?? ""}
@@ -1368,7 +1375,7 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
         <button className="balance-send-button" type="button" onClick={() => setShowSendModal(true)}><ArrowUpRight size={15} /> {t("Send")}</button>
       </div>
     </div>
-    <div className="section-heading"><div><span className="eyebrow">{t("ACTIVE NODE")}</span><h2>{currentActivation?.tier ?? t("Collection protocol")}</h2></div>{currentActivation && <span className="live-dot">{t("LIVE")}</span>}</div>
+    <div className="section-heading"><div><span className="eyebrow">{t("ACTIVE NODE")}</span><h2>{currentActivation?.tier ?? t("No Active Node")}</h2></div>{currentActivation && <span className="live-dot">{t("LIVE")}</span>}</div>
     <div className="ring-wrap"><div className="progress-ring" style={{ "--progress": `${progress * 3.6}deg` } as React.CSSProperties}><div className="ring-inner"><Sparkles size={17} /><strong>{formatTime(remaining)}</strong><span>{currentActivation ? t("Accumulating") : t("Ready to collect")}</span></div></div></div>
     <section className="active-nodes-panel" aria-label={t("Active mining nodes")}>
       <h3>{t("Active Nodes")}</h3>
@@ -1387,6 +1394,11 @@ function Dashboard({ balance, balanceLoadedAt, balanceLoading, isBalanceHidden, 
           })}
         </div>
       ) : <p className="active-nodes-empty">{t("No active mining nodes.")}</p>}
+      {!currentActivation && (
+        <button type="button" className="tier-button dashboard-activate-button" onClick={onViewUpgradePlans}>
+          {t("Activate Free Node")} <ArrowUpRight size={16} />
+        </button>
+      )}
     </section>
     <ReferralCircle userId={userId} onCommissionsChange={onReferralCommissions} />
     <div className="metric-grid"><div><span>{t("Network")}</span><strong>{t("Base Mainnet")}</strong></div></div>

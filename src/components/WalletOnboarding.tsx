@@ -3,13 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppKit, useAppKitAccount } from "@reown/appkit/react";
 import { CheckCircle2, LoaderCircle, Zap } from "lucide-react";
-import { FREE_TIER } from "@/lib/mining";
 import { saveProfileWalletAddress } from "@/lib/wallet-profile";
 import { resolveProfileSolanaAddress } from "@/lib/profile-wallet";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/context/LanguageContext";
 
 const supabase = createClient();
+
+// The embedded wallet provisions the EVM and Solana namespaces
+// asynchronously — give Solana up to this long to appear before linking
+// with the EVM address only.
+const SOLANA_PROVISION_TIMEOUT_MS = 12_000;
 
 type WalletOnboardingProps = {
   email: string;
@@ -22,14 +26,17 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
   const { open } = useAppKit();
   const { address, isConnected } = useAppKitAccount();
   const { address: solanaAddress } = useAppKitAccount({ namespace: "solana" });
-  const [phase, setPhase] = useState<"idle" | "linking" | "activating" | "error">("idle");
+  const [phase, setPhase] = useState<"idle" | "provisioning" | "linking" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const handledAddressRef = useRef<string | null>(null);
   const pendingAddressRef = useRef<string | null>(null);
+  const solanaAddressRef = useRef<string | null>(null);
 
-  const startOnboarding = useCallback(async () => {
-    const walletAddress = pendingAddressRef.current;
-    if (!walletAddress) return;
+  useEffect(() => {
+    solanaAddressRef.current = solanaAddress ?? null;
+  }, [solanaAddress]);
+
+  const linkWallet = useCallback(async (walletAddress: string) => {
     setPhase("linking");
     setMessage(null);
     try {
@@ -45,8 +52,10 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
       }
       await saveProfileWalletAddress(walletAddress as `0x${string}`);
       window.localStorage.setItem("saved_wallet_address", walletAddress);
-      if (solanaAddress) {
-        await resolveProfileSolanaAddress(solanaAddress).catch((solanaError: unknown) => {
+
+      const solAddr = solanaAddressRef.current;
+      if (solAddr) {
+        await resolveProfileSolanaAddress(solAddr).catch((solanaError: unknown) => {
           console.warn("Unable to link the Solana wallet during onboarding:", solanaError);
         });
       }
@@ -56,29 +65,38 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
       setMessage("Your wallet connected, but it could not be linked to your profile. Please try again.");
       return;
     }
-    setPhase("activating");
-    try {
-      await fetch("/api/mining/activate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier: FREE_TIER }),
-        cache: "no-store",
-      });
-    } catch (activationError) {
-      console.error("Free node activation during onboarding failed:", activationError);
-    }
+    // Onboarding ends here — node plans are NOT auto-activated. The user
+    // explicitly activates the Free 24-Hour Plan (or a paid tier) from the
+    // Upgrades tab once they reach the dashboard.
     onComplete();
-  }, [onComplete, solanaAddress]);
+  }, [onComplete]);
 
   useEffect(() => {
     if (!isConnected || !address) return;
     pendingAddressRef.current = address;
     if (handledAddressRef.current === address) return;
     handledAddressRef.current = address;
-    void startOnboarding();
-  }, [isConnected, address, startOnboarding]);
+    setPhase("provisioning");
+  }, [isConnected, address]);
 
-  const busy = phase === "linking" || phase === "activating";
+  // Once the EVM wallet is connected, hold on "Finalizing your EVM & Solana
+  // node wallet..." until the Solana namespace reports an address (or the
+  // provisioning timeout elapses), then link both to the profile.
+  useEffect(() => {
+    if (phase !== "provisioning") return;
+    const walletAddress = pendingAddressRef.current;
+    if (!walletAddress) return;
+    if (solanaAddressRef.current) {
+      void linkWallet(walletAddress);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void linkWallet(walletAddress);
+    }, SOLANA_PROVISION_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase, solanaAddress, linkWallet]);
+
+  const busy = phase === "provisioning" || phase === "linking";
 
   return (
     <main className="app-shell auth-shell">
@@ -95,13 +113,22 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
             <Zap size={24} />
           </div>
           {!isConnected ? (
-            <button type="button" className="wallet-activate-button" onClick={() => open()}>
-              {t("Initialize & Connect Node Wallet Core")}
-            </button>
+            <>
+              <button type="button" className="wallet-activate-button" onClick={() => open()}>
+                {t("Initialize & Connect Node Wallet Core")}
+              </button>
+              <span className="phone-helper-note" style={{ display: "block", textAlign: "center", marginTop: 8 }}>
+                {t("Wallet setup is required to continue — closing the wallet window keeps you on this screen.")}
+              </span>
+            </>
           ) : busy ? (
             <div className="wallet-connected-state">
               <LoaderCircle size={20} className="animate-spin" />
-              <span>{phase === "linking" ? t("Linking your wallet...") : t("Activating your node...")}</span>
+              <span>
+                {phase === "provisioning"
+                  ? t("Finalizing your EVM & Solana node wallet...")
+                  : t("Linking your wallet...")}
+              </span>
             </div>
           ) : phase === "error" ? (
             <button
@@ -109,7 +136,9 @@ export default function WalletOnboarding({ email, onComplete, onSkip }: WalletOn
               className="wallet-activate-button"
               onClick={() => {
                 handledAddressRef.current = null;
-                void startOnboarding();
+                setPhase("idle");
+                const walletAddress = pendingAddressRef.current;
+                if (walletAddress) void linkWallet(walletAddress);
               }}
             >
               {t("Retry Wallet Linking")}

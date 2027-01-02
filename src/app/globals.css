@@ -350,6 +350,7 @@ button { font: inherit; }
 .active-node-remaining { color: #CBD5E1; font-size: 9px; white-space: nowrap; }
 .active-node-earning { color: #5EEAD4; font-size: 9px; font-weight: 600; white-space: nowrap; }
 .active-nodes-empty { color: #94A3B8; font-size: 11px; }
+.dashboard-activate-button { margin-top: 12px; }
 
 .wallet-view { padding-bottom: 16px; }
 .wallet-card { padding: 18px; border: 1px solid rgba(0, 184, 123, 0.22); border-radius: 16px; background: linear-gradient(145deg, #0D1B2E, #081420); }

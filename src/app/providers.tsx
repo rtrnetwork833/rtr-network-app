@@ -89,6 +89,41 @@ export async function disconnectWalletSessions() {
   }
 }
 
+// Reown's SDK emits transient internal handshake rejections (e.g. "Inactive
+// Namespace Not Connected") while the Solana namespace finishes provisioning.
+// They are harmless — swallow them so they never reach global error UI.
+const TRANSIENT_REOWN_ERRORS = ["Inactive Namespace Not Connected"];
+
+function isTransientReownError(value: unknown): boolean {
+  const text =
+    typeof value === "string"
+      ? value
+      : value instanceof Error
+        ? value.message
+        : "";
+  return TRANSIENT_REOWN_ERRORS.some((fragment) => text.includes(fragment));
+}
+
+function TransientReownErrorFilter() {
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) => {
+      if (isTransientReownError(event.reason)) event.preventDefault();
+    };
+    const onError = (event: ErrorEvent) => {
+      if (isTransientReownError(event.message) || isTransientReownError(event.error)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("error", onError);
+    return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("error", onError);
+    };
+  }, []);
+  return null;
+}
+
 function AuthSessionCacheBoundary() {
   const queryClient = useQueryClient();
 
@@ -165,6 +200,7 @@ export default function Providers({ children }: { children: ReactNode }) {
     <WagmiProvider config={wagmiAdapter.wagmiConfig} reconnectOnMount>
       <QueryClientProvider client={queryClient}>
         <AuthSessionCacheBoundary />
+        <TransientReownErrorFilter />
         <LanguageProvider>
           <PaymentPinProvider>{children}</PaymentPinProvider>
         </LanguageProvider>
