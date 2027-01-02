@@ -62,7 +62,8 @@ import LanguagePickerModal from "@/components/LanguagePickerModal";
 import OfficialDocumentContent from "@/components/OfficialDocumentContent";
 import { getOfficialDocumentTitle, type OfficialDocumentKey } from "@/lib/official-documents";
 import { LANGUAGE_OPTIONS } from "@/lib/languages";
-import { PHONE_COUNTRY_CODES } from "@/lib/phone-number";
+import { PHONE_COUNTRY_CODES, normalizePhoneNumber } from "@/lib/phone-number";
+import { findCountryByIso, inferCountryIsoFromClient } from "@/lib/countries";
 import { useTranslation } from "@/context/LanguageContext";
 
 type View = "dashboard" | "upgrades" | "market" | "trading" | "game" | "portfolio";
@@ -2211,6 +2212,8 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const [securityCheckPending, setSecurityCheckPending] = useState(false);
+  const signupCountryTouched = useRef(false);
+  const loginCountryTouched = useRef(false);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
   const captchaTokenRef = useRef<{ value: string; createdAt: number } | null>(null);
   const captchaErrorCountRef = useRef(0);
@@ -2457,6 +2460,35 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
+  // Auto-detect the visitor's country once for both phone selectors — the
+  // geo API covers production (Vercel/Cloudflare headers); timezone/locale
+  // inference is the localhost fallback. A remembered login hint or a manual
+  // selection always wins over detection.
+  useEffect(() => {
+    if (!authPreferencesReady) return;
+    let cancelled = false;
+    void (async () => {
+      let iso: string | null = null;
+      try {
+        const response = await fetch("/api/geo", { cache: "no-store" });
+        const body = (await response.json()) as { country?: unknown };
+        if (typeof body.country === "string" && /^[A-Za-z]{2}$/.test(body.country)) {
+          iso = body.country.toUpperCase();
+        }
+      } catch {}
+      if (!iso) iso = inferCountryIsoFromClient();
+      if (!iso || cancelled) return;
+      const country = findCountryByIso(iso);
+      if (!country) return;
+      if (!signupCountryTouched.current) setSignupCountryCode(country.dialCode);
+      const hasLoginHint = window.localStorage.getItem(LAST_LOGIN_HINT_STORAGE_KEY) !== null;
+      if (!loginCountryTouched.current && !hasLoginHint) setLoginCountryCode(country.dialCode);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authPreferencesReady]);
+
   function handleLoginEmailChange(value: string) {
     setEmail(value);
     setProfilePreview(null);
@@ -2478,6 +2510,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   }
 
   function handleLoginCountryCodeChange(value: string) {
+    loginCountryTouched.current = true;
     setLoginCountryCode(value);
     if (loginHint && (loginPhone !== loginHint.phone || value !== loginHint.countryCode)) {
       setEmail("");
@@ -2936,8 +2969,12 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         (byte) => byte.toString(16).padStart(2, "0"),
       ).join("");
       const normalizedEmail = email.trim().toLowerCase();
-      const phoneE164 = `${signupCountryCode}${normalizedPhone.replace(/^0+/, "")}`;
-      const rtrAccountNumber = normalizedPhone.replace(/^0+/, "");
+      const normalizedSignupPhone = normalizePhoneNumber(signupPhone, signupCountryCode);
+      if (!normalizedSignupPhone) {
+        setMessage("Enter a valid phone number for the selected country.");
+        return;
+      }
+      const { phoneE164, rtrAccountNumber } = normalizedSignupPhone;
       // Supabase captcha protection requires a token — wait up to 6s for the
       // invisible widget. Never send an empty token: fail loudly instead.
       setSecurityCheckPending(true);
@@ -3275,7 +3312,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
           {isSignup && <PhoneNumberField
             id="signup-phone"
             countryCode={signupCountryCode}
-            onCountryCodeChange={setSignupCountryCode}
+            onCountryCodeChange={(code) => {
+              signupCountryTouched.current = true;
+              setSignupCountryCode(code);
+            }}
             phone={signupPhone}
             onPhoneChange={setSignupPhone}
             helperNote="Your phone number is also your unique RTR Account Number for instant transfers."

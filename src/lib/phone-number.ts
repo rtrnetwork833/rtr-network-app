@@ -1,3 +1,5 @@
+import { normalizeNationalPhone } from "./countries";
+
 export const PHONE_COUNTRY_CODES = [
   ["Nigeria", "+234"],
   ["United States", "+1"],
@@ -89,16 +91,15 @@ export const PHONE_COUNTRY_CODES = [
 export type PhoneCountryCode = (typeof PHONE_COUNTRY_CODES)[number][1];
 
 export function normalizePhoneNumber(phone: unknown, countryCode: unknown) {
-  const digits = typeof phone === "string" ? phone.replace(/\D/g, "") : "";
   const normalizedCountryCode =
     typeof countryCode === "string" && /^\+\d{1,4}$/.test(countryCode)
       ? countryCode
       : "";
 
-  if (!normalizedCountryCode || digits.length < 7 || digits.length > 15) return null;
+  if (!normalizedCountryCode) return null;
 
-  const nationalNumber = digits.replace(/^0+/, "");
-  if (nationalNumber.length < 7 || nationalNumber.length > 15) return null;
+  const nationalNumber = normalizeNationalPhone(phone, normalizedCountryCode);
+  if (!nationalNumber) return null;
 
   return {
     phoneE164: `${normalizedCountryCode}${nationalNumber}`,
