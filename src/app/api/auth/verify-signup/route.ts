@@ -33,6 +33,17 @@ export async function POST(request: Request) {
 
   const verifyController = new AbortController();
   const verifyTimeout = setTimeout(() => verifyController.abort(), 10000);
+  const verifyWithType = (type: string) =>
+    fetch(`${supabaseUrl}/auth/v1/verify`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: supabaseAnonKey,
+      },
+      body: JSON.stringify({ type, email, token }),
+      cache: "no-store",
+      signal: verifyController.signal,
+    });
   let verifyPayload: {
     user?: { id?: string; email?: string };
     access_token?: string;
@@ -43,17 +54,15 @@ export async function POST(request: Request) {
     error_description?: string;
   } = {};
   try {
-    const verifyResponse = await fetch(`${supabaseUrl}/auth/v1/verify`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: supabaseAnonKey,
-      },
-      body: JSON.stringify({ type: "signup", email, token }),
-      cache: "no-store",
-      signal: verifyController.signal,
-    });
+    // Signup confirmations are issued under type "signup", but some Supabase
+    // configurations surface the same OTP under the generic "email" type —
+    // try both so a valid inbox code always verifies on the first attempt.
+    let verifyResponse = await verifyWithType("signup");
     verifyPayload = await verifyResponse.json().catch(() => ({})) as typeof verifyPayload;
+    if (!verifyResponse.ok) {
+      verifyResponse = await verifyWithType("email");
+      verifyPayload = await verifyResponse.json().catch(() => ({})) as typeof verifyPayload;
+    }
     if (!verifyResponse.ok) {
       return NextResponse.json(
         { error: verifyPayload.error_description || verifyPayload.msg || verifyPayload.error || "That verification code is invalid or has expired." },

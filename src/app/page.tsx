@@ -2223,7 +2223,6 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [resendSeconds, setResendSeconds] = useState(60);
   const [resendConfirmation, setResendConfirmation] = useState<string | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
-  const [securityCheckPending, setSecurityCheckPending] = useState(false);
   const signupCountryTouched = useRef(false);
   const loginCountryTouched = useRef(false);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
@@ -2777,9 +2776,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     try {
       // Resend also needs a fresh single-use captcha token for Supabase's
       // captcha protection — never send an empty one.
-      setSecurityCheckPending(true);
       const captchaToken = await resolveFreshCaptchaToken();
-      setSecurityCheckPending(false);
       if (!captchaToken) {
         resetCaptcha();
         setMessage(CAPTCHA_UNAVAILABLE_MESSAGE);
@@ -2989,9 +2986,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       const { phoneE164, rtrAccountNumber } = normalizedSignupPhone;
       // Supabase captcha protection requires a token — wait up to 6s for the
       // invisible widget. Never send an empty token: fail loudly instead.
-      setSecurityCheckPending(true);
       const captchaToken = await resolveCaptchaToken();
-      setSecurityCheckPending(false);
       if (!captchaToken) {
         resetCaptcha();
         setMessage(CAPTCHA_UNAVAILABLE_MESSAGE);
@@ -3025,9 +3020,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       // Mint a second single-use Turnstile token for complete-signup — the
       // signUp token above was already consumed by Supabase's own captcha
       // check, and Turnstile tokens cannot be validated twice.
-      setSecurityCheckPending(true);
       const signupCaptchaToken = await resolveFreshCaptchaToken();
-      setSecurityCheckPending(false);
       const completeSignupResponse = await fetchWithTimeout("/api/auth/complete-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3376,7 +3369,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
               onTimeout={retryCaptcha}
             />
           </div>}
-          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? (securityCheckPending ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{t("Verifying security...")}</> : isRecovery ? t("Sending recovery code...") : t("Securing account...")) : isRecovery ? t("Send recovery code") : t("Create account")}</button>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || !canSubmit}>{busy ? <><span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>{isRecovery ? t("Sending recovery code...") : t("Creating account...")}</> : isRecovery ? t("Send recovery code") : t("Create account")}</button>
           {isSignup && turnstileSiteKey && (
             <p style={{ margin: "10px 0 0", fontSize: "11px", color: "#8fa3b0", textAlign: "center", letterSpacing: "0.02em" }}>
               Protected by Cloudflare Turnstile
