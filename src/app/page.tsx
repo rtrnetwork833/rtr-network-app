@@ -2229,6 +2229,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   // fires SIGNED_OUT → rtr-auth-reset, which would wipe every typed field.
   // The reset handler consumes this flag and skips the form clear once.
   const preserveAuthFormRef = useRef(false);
+  // The signup PIN doubles as the account password — keep it in memory (never
+  // persisted) so OTP verification can fall back to signInWithPassword when
+  // setSession rejects the GoTrue-issued tokens.
+  const signupPasswordRef = useRef("");
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
@@ -2571,6 +2575,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         preserveAuthFormRef.current = false;
         return;
       }
+      signupPasswordRef.current = "";
       setEmail("");
       setLoginPhone("");
       setSignupPhone("");
@@ -2684,10 +2689,20 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       window.sessionStorage.removeItem("rtr-signup-verification");
       window.history.replaceState(null, "", window.location.pathname);
 
-      const { error: sessionError } = await supabase.auth.setSession({
+      let { error: sessionError } = await supabase.auth.setSession({
         access_token: payload.access_token,
         refresh_token: payload.refresh_token,
       });
+      if (sessionError && signupPasswordRef.current) {
+        // Fallback: the OTP is already verified, so a normal password sign-in
+        // with the signup PIN establishes the same session immediately.
+        console.warn("[Verify] setSession failed, retrying via password sign-in:", sessionError);
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: verifyEmail,
+          password: signupPasswordRef.current,
+        });
+        sessionError = signInError;
+      }
       if (sessionError) {
         setMessage("Verified, but the session could not be restored. Please sign in with your 6-digit PIN.");
         setSignupVerification(false);
@@ -2720,6 +2735,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       router.replace("/activate-wallet");
       setEnteredToken("");
       setMessage(null);
+      signupPasswordRef.current = "";
     } finally {
       setBusy(false);
     }
@@ -2752,7 +2768,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       }
       setResendSeconds(60);
       window.sessionStorage.setItem("rtr-resend-cooldown-until", String(Date.now() + 60_000));
-      setResendConfirmation("A new 6-digit code has been sent to your email.");
+      setResendConfirmation(`New verification code sent to ${resendEmail}.`);
     } catch {
       setMessage("Unable to resend the verification code right now. Please try again.");
     } finally {
@@ -2959,6 +2975,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         setMessage(CAPTCHA_UNAVAILABLE_MESSAGE);
         return;
       }
+      signupPasswordRef.current = pinState;
       const result = await supabase.auth.signUp({
         email: normalizedEmail,
         password: pinState,
@@ -3141,7 +3158,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
         </form>
         <p className="resend-status" aria-live="polite">{resendSeconds > 0 ? <>{t("Resend code in")} 00:{String(resendSeconds).padStart(2, "0")}</> : t("You can request a new code.")}</p>
         <button type="button" className="auth-switch" disabled={busy || resendSeconds > 0} onClick={() => void resendSignupCode()}>
-          {busy ? <><LoaderCircle size={14} aria-hidden="true" className="animate-spin" /> {t("Sending...")}</> : t("Resend Code")}
+          {busy ? <><LoaderCircle size={14} aria-hidden="true" className="animate-spin" /> {t("Sending new code...")}</> : t("Resend Code")}
         </button>
         <button type="button" className="auth-switch" onClick={() => { setSignupVerification(false); setMode("login"); setMessage(null); router.push("/login"); }}>{t("Back to Login")}</button>
       </div>
