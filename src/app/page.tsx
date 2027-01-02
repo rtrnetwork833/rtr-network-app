@@ -2225,6 +2225,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   const signupCountryTouched = useRef(false);
   const loginCountryTouched = useRef(false);
+  // Set while a signup submit runs prepareFreshSignup(): the signOut inside it
+  // fires SIGNED_OUT → rtr-auth-reset, which would wipe every typed field.
+  // The reset handler consumes this flag and skips the form clear once.
+  const preserveAuthFormRef = useRef(false);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
   const selectedLanguage = LANGUAGE_OPTIONS.find((option) => option.value === language) ?? LANGUAGE_OPTIONS[0];
   const authLegalDocuments: Array<{ key: OfficialDocumentKey; label: string }> = [
@@ -2563,6 +2567,10 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
 
   useEffect(() => {
     const resetAuthForm = () => {
+      if (preserveAuthFormRef.current) {
+        preserveAuthFormRef.current = false;
+        return;
+      }
       setEmail("");
       setLoginPhone("");
       setSignupPhone("");
@@ -2883,7 +2891,13 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       setBusy(false);
       return;
     }
-    if (mode === "signup") prepareFreshSignup();
+    if (mode === "signup") {
+      // Purge stale sessions/cookies before signup — but suppress the
+      // rtr-auth-reset form wipe it triggers via SIGNED_OUT so a failed
+      // submit never erases what the user typed.
+      preserveAuthFormRef.current = true;
+      prepareFreshSignup();
+    }
     try {
       if (mode === "recovery") {
         const response = await fetchWithTimeout("/api/auth/recover", {
@@ -3025,9 +3039,16 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       window.sessionStorage.setItem("rtr-resend-cooldown-until", String(Date.now() + 60_000));
       window.history.replaceState(null, "", `${window.location.pathname}?email=${encodeURIComponent(normalizedEmail)}`);
       setSignupVerification(true);
-    } catch {
-      setMessage("Unable to complete your request right now. Please try again.");
+    } catch (error) {
+      console.error("[Signup] Submit failed:", error);
+      const detail = error instanceof Error ? error.message : "";
+      setMessage(
+        /abort|timed?\s*out/i.test(detail)
+          ? "The request timed out. Please check your connection and try again."
+          : detail || "Unable to complete your request right now. Please try again.",
+      );
     } finally {
+      preserveAuthFormRef.current = false;
       setBusy(false);
     }
   }
