@@ -26,6 +26,10 @@ ADD COLUMN IF NOT EXISTS biometric_pay_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.profiles
 ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
 
+-- Server-side 60-second cooldown for signup OTP resend requests.
+ALTER TABLE public.profiles
+ADD COLUMN IF NOT EXISTS last_otp_resend_at TIMESTAMPTZ;
+
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_phone_e164_key
 ON public.profiles (phone_e164)
 WHERE phone_e164 IS NOT NULL;

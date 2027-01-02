@@ -2751,15 +2751,13 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
     setMessage(null);
     setResendConfirmation(null);
     try {
-      // Resend goes through our API route, which forwards a fresh single-use
-      // Turnstile token to Supabase's /auth/v1/resend (Supabase verifies it
-      // server-side — the token is never validated twice).
-      const captchaToken = await resolveFreshCaptchaToken();
-      resetCaptcha();
+      // Resend goes through our API route, which mints a fresh OTP via the
+      // Supabase Admin API and emails it through Brevo — no client-side
+      // Turnstile token needed, and the server enforces the 60s cooldown.
       const response = await fetchWithTimeout("/api/auth/resend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: resendEmail, captchaToken: captchaToken ?? null }),
+        body: JSON.stringify({ email: resendEmail }),
       });
       const body = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) {
@@ -2768,7 +2766,7 @@ function AuthOverlay({ onSessionVerified }: { onSessionVerified?: (session: Sess
       }
       setResendSeconds(60);
       window.sessionStorage.setItem("rtr-resend-cooldown-until", String(Date.now() + 60_000));
-      setResendConfirmation(`New verification code sent to ${resendEmail}.`);
+      setResendConfirmation(`A new 6-digit verification code has been sent to ${resendEmail}.`);
     } catch {
       setMessage("Unable to resend the verification code right now. Please try again.");
     } finally {

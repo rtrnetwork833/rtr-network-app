@@ -55,12 +55,17 @@ export async function POST(request: Request) {
   } = {};
   try {
     // Signup confirmations are issued under type "signup", but some Supabase
-    // configurations surface the same OTP under the generic "email" type —
-    // try both so a valid inbox code always verifies on the first attempt.
+    // configurations surface the same OTP under the generic "email" type,
+    // and admin-minted resend codes arrive as "magiclink" — try all three so
+    // a valid inbox code always verifies on the first attempt.
     let verifyResponse = await verifyWithType("signup");
     verifyPayload = await verifyResponse.json().catch(() => ({})) as typeof verifyPayload;
     if (!verifyResponse.ok) {
       verifyResponse = await verifyWithType("email");
+      verifyPayload = await verifyResponse.json().catch(() => ({})) as typeof verifyPayload;
+    }
+    if (!verifyResponse.ok) {
+      verifyResponse = await verifyWithType("magiclink");
       verifyPayload = await verifyResponse.json().catch(() => ({})) as typeof verifyPayload;
     }
     if (!verifyResponse.ok) {
